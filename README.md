@@ -1,4 +1,4 @@
-Undergoing Live Testing
+Undergoing Live Testing (I'm opean to make a deal for stake in the project for the completion of the last two errors.)
 ***Awaiting A Maintenance Update!-We Are Almost Live, And Ready For You To Run Methalox as a Validator.
 Thank you,
  Jonathan B. Roberts 
