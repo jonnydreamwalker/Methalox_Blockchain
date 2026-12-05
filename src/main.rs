@@ -27,35 +27,21 @@ use hex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use schnorrkel::{
-    keys::{ExpansionMode, Keypair, MiniSecretKey, PublicKey, SecretKey},
-    signing_context,
-    vrf::{VRFOutput, VRFProof},
-};
-
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use pqcrypto_mldsa::mldsa44;
+use pqcrypto_traits::sign::{PublicKey, SecretKey, DetachedSignature, VerificationError};
 
 use jsonrpsee::server::{ServerBuilder, RpcModule};
 
 const STATE_FILE: &str = "chain_state.bin";
 
-const VRF_CONTEXT: &[u8] = b"methalox-vrf";
 const TX_FEE_BPS: u64 = 10; // 0.1%
 const SUPPLY_CAP: u64 = 105_000_000_000;
 const FOUNDER_ADDRESS: &str = "0x0e5f08ed743d1c6d9745f590e9850fd5169d8be2";
 
-// ============================================================
-// REPLACE THIS with the real public key from the generator below
-// ============================================================
-const FOUNDER_VRF_PUBLIC: [u8; 32] = [
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-];
+// Replace with real ML-DSA-44 public key bytes (hex) after generation
+const FOUNDER_MLDSA_PUBLIC_HEX: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
-const XSX_BURN_RATE: f64 = 0.01; // 1% burn on founder XSX rake
-
+const XSX_BURN_RATE: f64 = 0.01;
 const BASE_TAIL_REWARD: u64 = 50;
 const CAP_TO_MINT_RATIO: u64 = 10_000_000;
 
@@ -113,14 +99,11 @@ struct MethaloxChain {
     tx_pool: Vec<Transaction>,
     validators: HashSet<String>,
     staked: HashMap<String, u64>,
-    vrf_public_keys: HashMap<String, PublicKey>,
     node_address: String,
-    node_secret: SecretKey,
-    node_vrf_public: PublicKey,
 }
 
 impl MethaloxChain {
-    fn new(node_address: String, node_secret_seed: [u8; 32]) -> Self {
+    fn new(node_address: String) -> Self {
         let genesis_timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("Time went backwards")
@@ -151,17 +134,6 @@ impl MethaloxChain {
         let mut staked = HashMap::new();
         staked.insert(FOUNDER_ADDRESS.to_string(), 10_000_000u64);
 
-        // FIXED: only the public key lives in the binary
-        let founder_public = PublicKey::from_bytes(&FOUNDER_VRF_PUBLIC)
-            .expect("Invalid founder VRF public key constant");
-
-        let mut vrf_public_keys = HashMap::new();
-        vrf_public_keys.insert(FOUNDER_ADDRESS.to_string(), founder_public);
-
-        let mini_secret = MiniSecretKey::from_bytes(&node_secret_seed).unwrap();
-        let node_secret = mini_secret.expand(ExpansionMode::Ed25519);
-        let node_vrf_public = node_secret.to_public();
-
         Self {
             blocks: vec![genesis],
             balances,
@@ -170,26 +142,11 @@ impl MethaloxChain {
             tx_pool: vec![],
             validators,
             staked,
-            vrf_public_keys,
             node_address,
-            node_secret,
-            node_vrf_public,
         }
     }
 
-    fn from_state(state: MethaloxChainState, node_secret_seed: [u8; 32], node_address: String) -> Self {
-        let mini_secret = MiniSecretKey::from_bytes(&node_secret_seed).unwrap();
-        let node_secret = mini_secret.expand(ExpansionMode::Ed25519);
-        let node_vrf_public = node_secret.to_public();
-
-        let mut vrf_public_keys = HashMap::new();
-        for (addr, bytes) in state.vrf_public_keys {
-            let pk = PublicKey::from_bytes(&bytes).expect("Invalid saved VRF public key");
-            vrf_public_keys.insert(addr, pk);
-        }
-
-        assert_eq!(node_vrf_public.to_bytes().to_vec(), state.node_vrf_public_bytes);
-
+    fn from_state(state: MethaloxChainState, node_address: String) -> Self {
         Self {
             blocks: state.blocks,
             balances: state.balances,
@@ -198,19 +155,11 @@ impl MethaloxChain {
             tx_pool: state.tx_pool,
             validators: state.validators,
             staked: state.staked,
-            vrf_public_keys,
             node_address,
-            node_secret,
-            node_vrf_public,
         }
     }
 
     fn to_state(&self) -> MethaloxChainState {
-        let mut vrf_bytes = HashMap::new();
-        for (addr, pk) in &self.vrf_public_keys {
-            vrf_bytes.insert(addr.clone(), pk.to_bytes().to_vec());
-        }
-
         MethaloxChainState {
             blocks: self.blocks.clone(),
             balances: self.balances.clone(),
@@ -219,8 +168,8 @@ impl MethaloxChain {
             tx_pool: self.tx_pool.clone(),
             validators: self.validators.clone(),
             staked: self.staked.clone(),
-            vrf_public_keys: vrf_bytes,
-            node_vrf_public_bytes: self.node_vrf_public.to_bytes().to_vec(),
+            vrf_public_keys: HashMap::new(),
+            node_vrf_public_bytes: vec![],
         }
     }
 
@@ -229,6 +178,20 @@ impl MethaloxChain {
         temp.hash = String::new();
         let serialized = bincode::serialize(&temp).unwrap();
         hex::encode(Sha256::digest(&serialized))
+    }
+
+    /// Deterministic hash-based stake-weighted lottery (post-quantum)
+    fn is_lottery_winner(prev_hash: &str, validator: &str, stake: u64, total_stake: u64) -> bool {
+        if total_stake == 0 || stake == 0 {
+            return false;
+        }
+        let mut hasher = Sha256::new();
+        hasher.update(prev_hash.as_bytes());
+        hasher.update(validator.as_bytes());
+        let hash = hasher.finalize();
+        let value = u64::from_le_bytes(hash[0..8].try_into().unwrap());
+        let threshold = u64::MAX - (u64::MAX / total_stake) * stake;
+        value <= threshold
     }
 
     fn validate_block(&self, block: &Block) -> bool {
@@ -245,46 +208,13 @@ impl MethaloxChain {
             return false;
         }
 
-        // Must be a registered validator
         if !self.validators.contains(&block.validator) {
             return false;
         }
 
-        let ctx = signing_context(VRF_CONTEXT);
-        let transcript = ctx.bytes(block.prev_hash.as_bytes());
-
-        let Some(pubkey) = self.vrf_public_keys.get(&block.validator) else {
-            return false;
-        };
-
-        let vrf_output_bytes: [u8; 32] = match block.vrf_output.clone().try_into() {
-            Ok(arr) => arr,
-            Err(_) => return false,
-        };
-
-        let pre_output = match VRFOutput::from_bytes(&vrf_output_bytes) {
-            Ok(o) => o,
-            Err(_) => return false,
-        };
-
-        let proof = match VRFProof::from_bytes(&block.vrf_proof) {
-            Ok(p) => p,
-            Err(_) => return false,
-        };
-
-        if pubkey.vrf_verify(transcript, &pre_output, &proof).is_err() {
-            return false;
-        }
-
-        // Re-check stake-weighted lottery win condition
         let total_stake: u64 = self.staked.values().sum();
-        if total_stake == 0 {
-            return false;
-        }
-        let my_stake = self.staked.get(&block.validator).copied().unwrap_or(0);
-        let threshold = u64::MAX - (u64::MAX / total_stake) * my_stake;
-        let vrf_value = u64::from_le_bytes(vrf_output_bytes[0..8].try_into().unwrap());
-        if vrf_value > threshold {
+        let stake = self.staked.get(&block.validator).copied().unwrap_or(0);
+        if !Self::is_lottery_winner(&block.prev_hash, &block.validator, stake, total_stake) {
             return false;
         }
 
@@ -293,19 +223,18 @@ impl MethaloxChain {
 
     fn validate_tx(&self, tx: &Transaction) -> Result<(), String> {
         let mut tx_for_signing = tx.clone();
-        tx_for_signing.signature = vec![0u8; 64];
+        tx_for_signing.signature = Vec::new();
         let message = bincode::serialize(&tx_for_signing).map_err(|_| "Serialization failed")?;
 
-        let sig_bytes: [u8; 64] = tx.signature.clone().try_into().map_err(|_| "Invalid signature length")?;
-        let signature = Signature::from_bytes(&sig_bytes);
+        let pk_bytes = hex::decode(&tx.from).map_err(|_| "Invalid from address (hex)")?;
+        let public_key = mldsa44::PublicKey::from_bytes(&pk_bytes)
+            .map_err(|_| "Invalid ML-DSA public key")?;
 
-        let pubkey_bytes: [u8; 32] = hex::decode(&tx.from)
-            .map_err(|_| "Invalid from address (hex)")?
-            .try_into()
-            .map_err(|_| "Invalid public key length")?;
-        let public_key = VerifyingKey::from_bytes(&pubkey_bytes).map_err(|_| "Invalid public key")?;
+        let signature = mldsa44::DetachedSignature::from_bytes(&tx.signature)
+            .map_err(|_| "Invalid ML-DSA signature")?;
 
-        public_key.verify(&message, &signature).map_err(|_| "Invalid signature")?;
+        mldsa44::verify_detached_signature(&signature, &message, &public_key)
+            .map_err(|_| "Invalid signature".to_string())?;
 
         let (balance, expected_nonce) = self.balances
             .get(&tx.from)
@@ -368,24 +297,13 @@ impl MethaloxChain {
             None => return None,
         };
 
-        let ctx = signing_context(VRF_CONTEXT);
-        let transcript = ctx.bytes(last_block.hash.as_bytes());
-
-        let keypair = Keypair::from(self.node_secret.clone());
-        let (inout, proof, _) = keypair.vrf_sign(transcript.clone());
-
-        let vrf_output_bytes: [u8; 32] = inout.make_bytes(&[]);
-
         let total_stake = self.staked.values().sum::<u64>();
         if total_stake == 0 {
             return None;
         }
 
         let my_stake = self.staked.get(&self.node_address).copied().unwrap_or(0);
-        let threshold = u64::MAX - (u64::MAX / total_stake) * my_stake;
-        let vrf_value = u64::from_le_bytes(vrf_output_bytes[0..8].try_into().unwrap());
-
-        if vrf_value > threshold {
+        if !Self::is_lottery_winner(&last_block.hash, &self.node_address, my_stake, total_stake) {
             return None;
         }
 
@@ -430,8 +348,8 @@ impl MethaloxChain {
             hash: String::new(),
             validator: self.node_address.clone(),
             fees_collected: fees_this_block.clone(),
-            vrf_proof: proof.to_bytes().to_vec(),
-            vrf_output: vrf_output_bytes.to_vec(),
+            vrf_proof: vec![],
+            vrf_output: vec![],
         };
 
         new_block.hash = Self::hash_block(&new_block);
@@ -521,23 +439,22 @@ impl MethaloxChain {
     }
 }
 
-fn load_chain(node_address: String, node_secret_seed: [u8; 32]) -> MethaloxChain {
+fn load_chain(node_address: String) -> MethaloxChain {
     if let Ok(data) = fs::read(STATE_FILE) {
         if let Ok(state) = bincode::deserialize::<MethaloxChainState>(&data) {
             println!("Chain state loaded from {}", STATE_FILE);
-            return MethaloxChain::from_state(state, node_secret_seed, node_address);
+            return MethaloxChain::from_state(state, node_address);
         }
     }
     println!("No saved state found — starting fresh genesis");
-    MethaloxChain::new(node_address, node_secret_seed)
+    MethaloxChain::new(node_address)
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let node_address = "node_001".to_string();
-    let node_secret_seed = [42u8; 32];
 
-    let chain = Arc::new(Mutex::new(load_chain(node_address.clone(), node_secret_seed)));
+    let chain = Arc::new(Mutex::new(load_chain(node_address.clone())));
 
     let rpc_chain = chain.clone();
 
