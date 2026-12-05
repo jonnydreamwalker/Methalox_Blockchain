@@ -8,18 +8,21 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use futures::stream::StreamExt;
 
 use libp2p::{
-    gossipsub::{self, IdentTopic, MessageAuthenticity, IdentityTransform},
+    core::upgrade,
+    gossipsub::{self, IdentTopic, IdentityTransform, MessageAuthenticity},
     identity,
+    mdns,
     noise,
-    swarm::{SwarmBuilder, SwarmEvent},
+    swarm::{NetworkBehaviour, SwarmBuilder, SwarmEvent},
     tcp,
     yamux,
+    Multiaddr,
     PeerId,
     Transport,
 };
-use libp2p::core::upgrade;
 
 use tokio::signal;
+use tokio::sync::mpsc;
 use tokio::time;
 
 use bincode;
@@ -28,22 +31,32 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use pqcrypto_mldsa::mldsa44;
-use pqcrypto_traits::sign::{PublicKey, SecretKey, DetachedSignature, VerificationError};
+use pqcrypto_traits::sign::{PublicKey as _, DetachedSignature as _, VerificationError};
 
 use jsonrpsee::server::{ServerBuilder, RpcModule};
 
 const STATE_FILE: &str = "chain_state.bin";
 
-const TX_FEE_BPS: u64 = 10; // 0.1%
+const TX_FEE_BPS: u64 = 10;
 const SUPPLY_CAP: u64 = 105_000_000_000;
 const FOUNDER_ADDRESS: &str = "0x0e5f08ed743d1c6d9745f590e9850fd5169d8be2";
-
-// Replace with real ML-DSA-44 public key bytes (hex) after generation
 const FOUNDER_MLDSA_PUBLIC_HEX: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
 const XSX_BURN_RATE: f64 = 0.01;
 const BASE_TAIL_REWARD: u64 = 50;
 const CAP_TO_MINT_RATIO: u64 = 10_000_000;
+
+#[derive(NetworkBehaviour)]
+struct MethaloxBehaviour {
+    gossipsub: gossipsub::Behaviour,
+    mdns: mdns::tokio::Behaviour,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+enum SyncMessage {
+    RequestBlocks { from_index: u64 },
+    BlocksResponse { blocks: Vec<Block> },
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 enum TransactionKind {
@@ -180,7 +193,6 @@ impl MethaloxChain {
         hex::encode(Sha256::digest(&serialized))
     }
 
-    /// Deterministic hash-based stake-weighted lottery (post-quantum)
     fn is_lottery_winner(prev_hash: &str, validator: &str, stake: u64, total_stake: u64) -> bool {
         if total_stake == 0 || stake == 0 {
             return false;
@@ -314,8 +326,6 @@ impl MethaloxChain {
         for tx in tx_pool_snapshot {
             if self.validate_tx(&tx).is_ok() {
                 valid_txs.push(tx);
-            } else {
-                println!("Dropped invalid tx from pool");
             }
         }
 
@@ -368,7 +378,6 @@ impl MethaloxChain {
                 if asset == "XSX" {
                     let burn_amount = (founder_rake as f64 * XSX_BURN_RATE) as u64;
                     let founder_keep = founder_rake - burn_amount;
-                    println!("Burned {} XSX from founder rake", burn_amount);
                     let (founder_balance, _) = Self::get_balance_mut(&mut self.balances, FOUNDER_ADDRESS, &asset);
                     *founder_balance += founder_keep;
                 } else {
@@ -378,31 +387,26 @@ impl MethaloxChain {
             }
 
             self.distribute_tail_reward();
-
             bincode::serialize(&new_block).ok()
         } else {
             None
         }
     }
 
-    fn apply_incoming_block(&mut self, block: Block) {
+    fn apply_incoming_block(&mut self, block: Block) -> bool {
         if self.validate_block(&block) && block.index as usize == self.blocks.len() {
             println!("Accepted incoming block {} from network (validator: {})", block.index, block.validator);
             self.blocks.push(block.clone());
 
             for tx in &block.transactions {
-                if let Err(e) = self.validate_tx(&tx) {
-                    println!("Invalid tx in accepted block: {}", e);
+                if self.validate_tx(tx).is_err() {
                     continue;
                 }
-
                 let fee = tx.amount * TX_FEE_BPS / 10000;
                 let (balance, _) = Self::get_balance_mut(&mut self.balances, &tx.from, &tx.asset);
                 *balance -= tx.amount + fee;
-
                 let (to_balance, _) = Self::get_balance_mut(&mut self.balances, &tx.to, &tx.asset);
                 *to_balance += tx.amount;
-
                 let (_, nonce) = Self::get_balance_mut(&mut self.balances, &tx.from, &tx.asset);
                 *nonce += 1;
             }
@@ -410,14 +414,12 @@ impl MethaloxChain {
             for (asset, total_fee) in block.fees_collected {
                 let validator_share = total_fee / 2;
                 let founder_rake = total_fee - validator_share;
-
                 let (val_balance, _) = Self::get_balance_mut(&mut self.balances, &block.validator, &asset);
                 *val_balance += validator_share;
 
                 if asset == "XSX" {
                     let burn_amount = (founder_rake as f64 * XSX_BURN_RATE) as u64;
                     let founder_keep = founder_rake - burn_amount;
-                    println!("Burned {} XSX from founder rake", burn_amount);
                     let (founder_balance, _) = Self::get_balance_mut(&mut self.balances, FOUNDER_ADDRESS, &asset);
                     *founder_balance += founder_keep;
                 } else {
@@ -427,6 +429,9 @@ impl MethaloxChain {
             }
 
             self.distribute_tail_reward();
+            true
+        } else {
+            false
         }
     }
 
@@ -453,16 +458,18 @@ fn load_chain(node_address: String) -> MethaloxChain {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let node_address = "node_001".to_string();
-
     let chain = Arc::new(Mutex::new(load_chain(node_address.clone())));
 
-    let rpc_chain = chain.clone();
+    let (tx_gossip_sender, mut tx_gossip_receiver) = mpsc::unbounded_channel::<Vec<u8>>();
 
+    let rpc_chain = chain.clone();
+    let tx_sender_rpc = tx_gossip_sender.clone();
     tokio::spawn(async move {
         let server = ServerBuilder::default().build("0.0.0.0:9933").await.unwrap();
         let mut module = RpcModule::new(());
         let _ = module.register_async_method("submit_tx", move |params, _| {
             let rpc_chain = rpc_chain.clone();
+            let tx_sender = tx_sender_rpc.clone();
             async move {
                 let tx_bytes: Vec<u8> = params.one()?;
                 let mut chain_guard = rpc_chain.lock().unwrap();
@@ -472,6 +479,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     return Err(jsonrpsee::core::Error::Custom(e));
                 }
                 chain_guard.tx_pool.push(tx);
+                let _ = tx_sender.send(tx_bytes);
                 Ok("Transaction submitted successfully".to_string())
             }
         });
@@ -489,24 +497,38 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .boxed();
 
     let gossipsub_config = gossipsub::ConfigBuilder::default()
-        .heartbeat_interval(Duration::from_secs(10))
+        .heartbeat_interval(Duration::from_secs(5))
+        .max_transmit_size(1024 * 1024)
         .build()?;
 
-    let mut behaviour = gossipsub::Behaviour::<IdentityTransform>::new(
+    let mut gossipsub = gossipsub::Behaviour::<IdentityTransform>::new(
         MessageAuthenticity::Signed(local_key.clone()),
         gossipsub_config,
     )?;
 
-    let topic = IdentTopic::new("methalox-blocks");
-    behaviour.subscribe(&topic)?;
+    let block_topic = IdentTopic::new("methalox-blocks");
+    let tx_topic = IdentTopic::new("methalox-txs");
+    let sync_topic = IdentTopic::new("methalox-sync");
+    gossipsub.subscribe(&block_topic)?;
+    gossipsub.subscribe(&tx_topic)?;
+    gossipsub.subscribe(&sync_topic)?;
+
+    let mdns = mdns::tokio::Behaviour::new(mdns::Config::default(), local_peer_id)?;
+    let behaviour = MethaloxBehaviour { gossipsub, mdns };
 
     let mut swarm = SwarmBuilder::with_tokio_executor(transport, behaviour, local_peer_id).build();
 
-    swarm.listen_on("/ip4/0.0.0.0/tcp/4001".parse()?)?;
+    let listen_port = std::env::var("METHALOX_PORT").unwrap_or_else(|_| "4001".to_string());
+    swarm.listen_on(format!("/ip4/0.0.0.0/tcp/{}", listen_port).parse()?)?;
+
+    if let Ok(boot_addr_str) = std::env::var("METHALOX_BOOTNODE") {
+        if let Ok(boot_addr) = boot_addr_str.parse::<Multiaddr>() {
+            println!("Dialing bootstrap node: {}", boot_addr);
+            let _ = swarm.dial(boot_addr);
+        }
+    }
 
     let chain_clone = chain.clone();
-    let topic_clone = topic.clone();
-
     let mut interval = time::interval(Duration::from_secs(1));
 
     let save_chain = chain.clone();
@@ -522,18 +544,79 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ = interval.tick() => {
                 let mut chain = chain_clone.lock().unwrap();
                 if let Some(data) = chain.create_block_if_leader() {
-                    let _ = swarm.behaviour_mut().publish(topic_clone.clone(), data);
+                    if chain.blocks.len() % 10 == 0 {
+                        chain.save_to_disk();
+                    }
+                    let _ = swarm.behaviour_mut().gossipsub.publish(block_topic.clone(), data);
                 }
+            }
+            Some(raw_tx) = tx_gossip_receiver.recv() => {
+                let _ = swarm.behaviour_mut().gossipsub.publish(tx_topic.clone(), raw_tx);
             }
             event = swarm.select_next_some() => {
                 match event {
                     SwarmEvent::NewListenAddr { address, .. } => {
-                        println!("Listening on {}", address);
+                        println!("Listening on {}/p2p/{}", address, local_peer_id);
                     }
-                    SwarmEvent::Behaviour(gossipsub::Event::Message { message, .. }) => {
-                        if let Ok(block) = bincode::deserialize::<Block>(&message.data) {
-                            let mut chain = chain_clone.lock().unwrap();
-                            chain.apply_incoming_block(block);
+                    SwarmEvent::ConnectionEstablished { .. } => {
+                        let chain = chain_clone.lock().unwrap();
+                        let req = SyncMessage::RequestBlocks { from_index: chain.blocks.len() as u64 };
+                        if let Ok(bytes) = bincode::serialize(&req) {
+                            let _ = swarm.behaviour_mut().gossipsub.publish(sync_topic.clone(), bytes);
+                        }
+                    }
+                    SwarmEvent::Behaviour(MethaloxBehaviourEvent::Mdns(mdns::Event::Discovered(list))) => {
+                        for (peer_id, multiaddr) in list {
+                            println!("mDNS discovered peer: {} at {}", peer_id, multiaddr);
+                            swarm.behaviour_mut().gossipsub.add_explicit_peer(&peer_id);
+                            let _ = swarm.dial(multiaddr);
+                        }
+                    }
+                    SwarmEvent::Behaviour(MethaloxBehaviourEvent::Mdns(mdns::Event::Expired(list))) => {
+                        for (peer_id, _) in list {
+                            swarm.behaviour_mut().gossipsub.remove_explicit_peer(&peer_id);
+                        }
+                    }
+                    SwarmEvent::Behaviour(MethaloxBehaviourEvent::Gossipsub(gossipsub::Event::Message { message, .. })) => {
+                        if message.topic == block_topic.hash() {
+                            if let Ok(block) = bincode::deserialize::<Block>(&message.data) {
+                                let mut chain = chain_clone.lock().unwrap();
+                                let accepted = chain.apply_incoming_block(block.clone());
+                                if !accepted && block.index as usize > chain.blocks.len() {
+                                    let req = SyncMessage::RequestBlocks { from_index: chain.blocks.len() as u64 };
+                                    if let Ok(bytes) = bincode::serialize(&req) {
+                                        let _ = swarm.behaviour_mut().gossipsub.publish(sync_topic.clone(), bytes);
+                                    }
+                                }
+                            }
+                        } else if message.topic == tx_topic.hash() {
+                            if let Ok(tx) = bincode::deserialize::<Transaction>(&message.data) {
+                                let mut chain = chain_clone.lock().unwrap();
+                                if chain.validate_tx(&tx).is_ok() {
+                                    chain.tx_pool.push(tx);
+                                }
+                            }
+                        } else if message.topic == sync_topic.hash() {
+                            if let Ok(msg) = bincode::deserialize::<SyncMessage>(&message.data) {
+                                match msg {
+                                    SyncMessage::RequestBlocks { from_index } => {
+                                        let chain = chain_clone.lock().unwrap();
+                                        if (from_index as usize) < chain.blocks.len() {
+                                            let blocks = chain.blocks[from_index as usize..].to_vec();
+                                            let resp = SyncMessage::BlocksResponse { blocks };
+                                            if let Ok(bytes) = bincode::serialize(&resp) {
+                                                let _ = swarm.behaviour_mut().gossipsub.publish(sync_topic.clone(), bytes);
+                                            }
+                                        }
+                                    }
+                                    SyncMessage::BlocksResponse { blocks } => {
+                                        let mut chain = chain_clone.lock().unwrap();
+                                        for b in blocks {
+                                            chain.apply_incoming_block(b);
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     _ => {}
