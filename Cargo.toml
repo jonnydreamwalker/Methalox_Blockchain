@@ -1,6 +1,6 @@
 [package]
 name = "methalox_end_game"
-version = "0.1.0"
+version = "0.9.0"
 edition = "2021"
 
 [dependencies]
@@ -15,5 +15,5 @@ rand = "^0.8"
 jsonrpsee = { version = "^0.16", features = ["server"] }
 pqcrypto-mldsa = "0.1"
 pqcrypto-traits = "0.3"
-secp256k1 = { version = "0.29", features = ["global-context"] }
+secp256k1 = { version = "0.29", features = ["global-context", "recovery"] }
 sha3 = "0.10"
