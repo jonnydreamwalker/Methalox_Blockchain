@@ -1,63 +1,113 @@
 # MethaloxChain Technical White Paper
 
-## Version 3.0 (v9)
+## Version 4.0 (v10)
 **Date**: December 6, 2026
 **Author**: Jonny Dreamwalker
 
 ## Abstract
 
-MethaloxChain is an experimental Layer 1 blockchain written as a single Rust node. The native asset is XSX. Version 9 is a new chain (new chain id, new genesis, new founder), not a continuation of earlier testnets.
+MethaloxChain is an experimental Layer 1 blockchain written as a single Rust node. The native asset is XSX. Version 10 is a new chain (chain id `methalox-testnet-v10`, new genesis), not a continuation of v9. **v9 (`methalox-testnet-v9`, branch `methalox-v9`) is the previous version**; it stays available unchanged, but v10 nodes refuse v9 peers, v9 gossip and v9 state.
 
-**ML-DSA-44 (NIST FIPS 204) is the primary, post-quantum signature scheme.** secp256k1 ECDSA is accepted **only so today's hardware wallets can sign**: Ledger and Trezor (Ethereum app, EIP-191), and Tangem Ring / Wallet 2.0 (official Tangem app over WalletConnect, or a raw 64-byte hash signature). The node selects the scheme from the length of the sender public key. Addresses are short: `hex(SHA-256(public_key))`. Every network is bound to a chain id and a genesis hash, so a v8 node, v8 state file or v8 peer cannot join a v9 chain.
+v10 is about **fork prevention**. Every block is signed with the proposer's ML-DSA-44 block key; validator keys are registered on chain by signed transactions; every slot has exactly one stake-weighted leader; fork choice is heaviest-chain with a deterministic tie-break, a finality checkpoint and equivocation detection; invalid blocks are rejected and their senders banned. Transaction signatures are bound to the chain id.
 
-The reference wallet is the **Event Horizon Wallet**. Its CLI (`methalox`) and desktop GUI (`methalox-gui`) are both named **Methalox**. It is a multi-account wallet with an encrypted keystore, hot and cold air-gapped flows, watch-only accounts, and the hardware paths above.
+**ML-DSA-44 (NIST FIPS 204) is the primary, post-quantum signature scheme.** Validator and block keys are ML-DSA-44 only. secp256k1 ECDSA is accepted **only for transaction signatures from today's hardware wallets** (Ledger and Trezor via the Ethereum app's EIP-191, Tangem Ring / Wallet 2.0). Addresses are short: `hex(SHA-256(public_key))`.
 
-This document describes what the v9 node and wallet implement. It is research software, not a production network and not an investment product. Known limitations, including unsigned blocks, are stated honestly in the security model.
+The reference wallet is the **Event Horizon Wallet** (CLI `methalox`, GUI `methalox-gui`, both named Methalox): multi-account encrypted keystore, hot and cold air-gapped flows, watch-only accounts, hardware wallets, and from v10 the validator registration transactions.
+
+This document describes what the v10 node and wallet implement. It is research software, not a production network and not an investment product. Open limits are stated in the security model.
 
 ## 1. System architecture
 
 The node is one binary, `methalox_end_game`, built from `src/main.rs`:
 
-- block production and validation
-- a transaction pool de-duplicated by (sender, asset, nonce)
-- state: balances per address and asset, a nonce per (address, asset), stake and the validator set
-- peer-to-peer networking: libp2p over TCP with Noise and Yamux, Gossipsub, mDNS discovery, batched sync
+- block production (only by the slot leader, signed with its block key) and full block verification
+- fork choice over a bounded store of side branches, with per-block state snapshots
+- a transaction pool de-duplicated by (sender, asset, nonce); transactions of replaced blocks return to it on a reorg
+- state: balances per address and asset, a nonce per (address, asset), stake, and the registered validator block keys
+- peer-to-peer networking: libp2p over TCP with Noise and Yamux, Gossipsub (message validation on, peer banning), mDNS discovery, batched sync
 - JSON-RPC on port 9933 by default (`METHALOX_RPC_PORT`)
-- crash-safe persistence: bincode to `chain_state.bin` (or `METHALOX_STATE_FILE`), written through a temporary file, fsync and atomic rename
+- crash-safe persistence to `chain_state.bin` (or `METHALOX_STATE_FILE`): versioned file, temporary file, fsync and atomic rename
 
-libp2p peer identities are Ed25519. That is a transport identity only; it is not used to authorize chain signatures or blocks.
+libp2p peer identities are Ed25519. They are a transport identity only and never authorize blocks or transactions.
 
-## 2. Consensus
+## 2. Consensus and fork prevention
 
-Leader selection is a deterministic SHA-256 stake lottery. A validator with stake `s` of total stake `S` may produce the block after `prev_hash` when `SHA-256("METHALOX_POS_V1" || prev_hash || validator)` interpreted as a 128-bit number is below a threshold proportional to `s / S`. The target interval is about one second.
+### 2.1 Slots and leaders
 
-A candidate block is accepted only if it extends the local tip (`index` and `prev_hash`), its hash is correct, its validator is in the validator set and is eligible for that slot, every transaction is valid, there is at most one transaction per (sender, asset), and `fees_collected` equals the fees recomputed from the transactions. Consensus itself uses no classical elliptic curve.
+Time is divided into **2-second slots**: `slot = (timestamp − GENESIS_TIMESTAMP) / 2`. Each slot has **exactly one leader**, drawn from the validators that are *eligible* in the parent block's state (stake > 0 **and** a registered block key):
 
-This is an eligibility primitive, not a complete production fork-choice or VRF. Competing blocks at the same height are not scored; a peer keeps the first valid block that extends its tip. **Block headers are not signed.** See the security model.
+```
+seed   = SHA-256("METHALOX-PROPOSER-V10\0" ‖ len‖chain_id ‖ len‖genesis_hash ‖ u64le(slot))
+ticket = first 16 bytes of seed as u128, mod total eligible stake
+leader = the validator whose cumulative stake range (validators in address order) contains ticket
+```
+
+The seed depends only on the chain, the genesis and the slot, never on block contents, so a proposer cannot grind it. Weights come from the parent state, so every node computes the same leader for a given branch.
+
+### 2.2 Signed block headers
+
+A block header contains `index, slot, timestamp, prev_hash, tx_root, fees_collected, validator, proposer_key_id` plus the transactions, the hash and the signature.
+
+```
+header_hash = SHA-256("METHALOX-BLOCK-HEADER-V10\0" ‖ bincode(chain_id, index, slot, timestamp,
+                      prev_hash, tx_root, fees_collected, validator, proposer_key_id))
+signature   = ML-DSA-44(block key, header_hash)            (2420 bytes)
+```
+
+`tx_root` is an RFC 6962 style Merkle root of the transactions (leaf prefix `0x00`, node prefix `0x01`), so the signature commits to the body. `proposer_key_id = hex(SHA-256(block public key))`. `fees_collected` is an ordered map, so the hash is deterministic.
+
+### 2.3 What a node checks for every block (gossip and sync alike)
+
+1. It links to a known block (`prev_hash`, `index = parent + 1`), with `slot` strictly greater than the parent's and inside the genesis range.
+2. Its `timestamp` lies inside its slot and is not more than 2 seconds in the future (a block from the future is ignored without penalty, not stored).
+3. `hash` equals the recomputed header hash.
+4. It is signed (an empty signature is `Unsigned`).
+5. `validator` has a registered block key in the parent state and `proposer_key_id` names that key (`UnregisteredProposer` / `WrongProposerKey`).
+6. The signature verifies with that key (`BadSignature`).
+7. `validator` is the leader of that slot on that branch (`OutOfTurn`).
+8. The body matches the header (`tx_root`, recomputed fees) and every transaction is valid in order (`InvalidBody`).
+
+The genesis block is never accepted from the network; a block of another chain fails the hash check because the chain id is in the header hash.
+
+### 2.4 Fork choice
+
+- **Weight** of a block = weight of its parent + 1, or + 0 if the block is an equivocation. Each counted block is a won, stake-weighted slot, so weight measures stake-backed work.
+- **Best head** = highest weight; ties go to the tip with the **lower slot**, then the **lower hash**. Every node with the same blocks picks the same head.
+- **Finality checkpoint**: the canonical block 64 below the tip is final. A block at or below the finalized height, and any head that does not descend from the checkpoint, is refused, so no reorg deeper than 64 blocks can happen.
+- On a reorg the transactions of the replaced blocks go back to the pool if still valid.
+- Side branches are bounded (1024 blocks) and pruned below the checkpoint.
+
+### 2.5 Equivocation
+
+Two valid blocks signed by the same validator for the same slot are an equivocation. Both blocks then weigh 0, so neither can win a fork race, and the evidence (both headers, transactions stripped) is kept (up to 1024 entries), forwarded to peers and exposed over `get_equivocations`. **There is no slashing yet** (see the security model). A validator's own node never signs two blocks for one slot: a fsynced `.last-slot` file next to the key file remembers the last signed slot across restarts.
+
+### 2.6 Peer handling
+
+Gossip validation is on: nothing is forwarded before the node has checked it. New heads, stored forks and equivocation evidence are accepted (forwarded); duplicates, orphans, blocks from the future or below finality are ignored without penalty; invalid blocks, transactions and sync messages are rejected. A peer whose messages are rejected 3 times is banned (blacklisted and disconnected). An orphan block triggers a sync request from the finalized height.
 
 ## 3. Cryptography
 
-### 3.1 Dual signatures, selected by public-key length
+### 3.1 Transaction signatures, selected by public-key length
+
+The **signing message** of a transaction is
+
+```
+"METHALOX-TX-V10\0" ‖ u64le(len(chain_id)) ‖ chain_id ‖ bincode(transaction with signature = [])
+```
+
+so a signature is valid on exactly one chain: a v10 transaction cannot be replayed on v9, on the dev chain or on any other chain id, and vice versa.
 
 | Public key | Scheme | Signature | What is signed | Used by |
 |---|---|---|---|---|
-| 1312 bytes (anything other than 33) | **ML-DSA-44** (primary) | 2420-byte detached signature | the serialized transaction | default accounts and the founder |
-| 33 bytes, compressed | secp256k1 ECDSA | 64 bytes `r‖s` (65 accepted; the last byte is ignored). **S is normalised before verifying**, so a high-S signature is accepted | SHA-256(serialized transaction) | air-gapped signers and Tangem raw-hash import |
-| 33 bytes, compressed | secp256k1 + EIP-191 | 66 bytes: `0x19 ‖ r ‖ s ‖ v` | keccak256("\x19Ethereum Signed Message:\n32" ‖ SHA-256(serialized transaction)) | Ledger and Trezor Ethereum apps; the Tangem app over WalletConnect |
+| 1312 bytes (anything other than 33) | **ML-DSA-44** (primary) | 2420-byte detached signature | the signing message | default accounts and the founder |
+| 33 bytes, compressed | secp256k1 ECDSA | 64 bytes `r‖s` (65 accepted; the last byte is ignored). S is normalised before verifying | SHA-256(signing message) | air-gapped signers, Tangem raw-hash import |
+| 33 bytes, compressed | secp256k1 + EIP-191 | 66 bytes: `0x19 ‖ r ‖ s ‖ v` | keccak256("\x19Ethereum Signed Message:\n32" ‖ SHA-256(signing message)) | Ledger and Trezor Ethereum apps; the Tangem app over WalletConnect |
 
-The serialized transaction is the bincode encoding of the transaction with the `signature` field emptied. That message covers every field, including `public_key`.
-
-EIP-191 verification recovers the signer from `(r, s, v)` and requires it to equal the sender's public key. `v` must be 0, 1, 27 or 28 and must have the correct parity, so `v` is not malleable. A high-S EIP-191 signature is accepted with its flipped `v`.
-
-The Ethereum apps cannot sign a caller-chosen raw digest, only a personal message, which is why the wallet uses EIP-191. A dedicated Methalox device app that shows XSX fields and signs the digest directly is a future option, not what ships today.
-
-**secp256k1 is not quantum-resistant.** It exists so that hardware wallets work. Funds that must remain safe against a future quantum adversary belong in ML-DSA-44 accounts. The wallet marks secp256k1 as advanced and hardware-only. **The founder must be an ML-DSA-44 key.**
-
-Malformed keys, signatures, lengths and overflowing amounts are rejected with an error and never panic.
+EIP-191 verification recovers the signer from `(r, s, v)` and requires it to equal the sender's key; `v` must be 0, 1, 27 or 28 with the correct parity. **secp256k1 is not quantum-resistant**; it exists so hardware wallets can sign transactions. It is never accepted for validator or block keys, and the founder must be an ML-DSA-44 key.
 
 ### 3.2 Addresses
 
-`address = hex(SHA-256(public_key))`, 64 lowercase hex characters, for both schemes. The transaction carries its full `public_key`. The node checks that the hash of that key equals `from`, then verifies the signature with that key. Addresses are not the hex encoding of the public key.
+`address = hex(SHA-256(public_key))`, 64 lowercase hex characters, for both schemes. The transaction carries its full `public_key`; the node checks that its hash equals `from`.
 
 ### 3.3 Transaction format
 
@@ -65,128 +115,140 @@ Field order is part of the wire and signing format (bincode) and is fixed:
 
 `from, public_key, to, amount, kind, signature, timestamp, nonce, commitment, blinding_factor, asset`
 
-`kind` is `Transfer` or `Stake { amount, vrf_pubkey }`. `commitment` and `blinding_factor` are reserved for confidential transactions. They are carried and signed but have no effect yet.
+`kind` (variant order is wire format):
+
+| Variant | Meaning | Rules |
+|---|---|---|
+| `Transfer` | move `amount` of `asset` to `to` | fee 0.1% |
+| `Stake { amount, registration: Option<ValidatorRegistration> }` | lock XSX as stake; optionally register a block key | `to = from`, XSX, `amount` equal and > 0, no fee. **An address's first stake must register a key.** |
+| `RotateValidatorKey { registration }` | replace the sender's block key | `to = from`, amount 0, no fee; the sender must have a registered key |
+| `UnregisterValidator` | remove the sender's block key (it stops producing) | `to = from`, amount 0, no fee; the last eligible validator cannot unregister. A later stake with a registration re-registers. |
+
+`ValidatorRegistration { public_key, proof_of_possession }`: an ML-DSA-44 block public key (1312 bytes, valid, unique on chain, not a retired key) and its signature over `"METHALOX-VALIDATOR-POP-V10\0" ‖ len‖chain_id ‖ len‖staker_address`. The proof of possession stops anyone from registering a key they do not hold and binds the key to one address on one chain. The registration sits inside `kind`, so the **account key's transaction signature covers it**: the staker's account (ML-DSA, or secp256k1 on a Ledger, Trezor or Tangem) authorizes which block key may produce for it, while the block key itself stays on the validator machine.
+
+`commitment` and `blinding_factor` are reserved for confidential transactions; they are carried and signed but have no effect yet.
 
 ### 3.4 Replay protection and malleability
 
-A transaction is valid only with `nonce = last_nonce(from, asset) + 1`. Committing a block advances that nonce, so a given pair can execute at most once.
-
-A transaction is identified by **(from, asset, nonce)**, never by its bytes or its signature. secp256k1 signatures are malleable (high-S and low-S twins, more than one valid `v`). The pool therefore keeps one entry per key and drops entries that a committed block made stale. A signature twin of an already-executed transaction fails with "Invalid nonce".
-
-The chain id is **not** part of the signing message. See the security model.
+A transaction is valid only with `nonce = last_nonce(from, asset) + 1`, and only on the chain id it was signed for. A transaction is identified by **(from, asset, nonce)**, never by its bytes or signature, so secp256k1 signature twins cannot execute twice.
 
 ## 4. Chain id, genesis and isolation from earlier chains
 
-`CHAIN_ID = "methalox-testnet-v9"`. It separates this chain from every other chain at four layers:
+`CHAIN_ID = "methalox-testnet-v10"`. Retired chain ids (`methalox-testnet-v9`, `methalox-testnet-v8`) are refused. The chain id separates this chain at six layers:
 
-1. **Gossip protocol id** `/methalox-testnet-v9/1.1.0` (earlier nodes speak `/meshsub/1.1.0`). Peers of another chain cannot negotiate gossip.
-2. **Topic names** `methalox-testnet-v9/blocks`, `/txs` and `/sync` (earlier nodes used `methalox-blocks`, `methalox-txs`, `methalox-sync`).
-3. **Genesis block**: its `prev_hash` is the chain id, so the genesis hash commits to the chain id and, through the genesis validator, to the founder address. Sync messages carry the sender's genesis hash and are ignored when it differs.
-4. **Saved state**: a state file whose genesis differs from this node's (for example any v8 `chain_state.bin`) is **refused**. The node exits with an instruction to remove the file and never overwrites it.
+1. **Gossip protocol id** `/methalox-testnet-v10/1.1.0`: v9 peers (`/methalox-testnet-v9/...`) cannot negotiate gossip.
+2. **Topic names** `methalox-testnet-v10/blocks`, `/txs`, `/sync`.
+3. **Block header hash** includes the chain id (section 2.2).
+4. **Genesis**: its `prev_hash` is the chain id; its hash commits to the chain id, the founder address and the genesis validator key. Sync messages carry the genesis hash and are ignored when it differs.
+5. **Transaction signing message** includes the chain id (section 3.1).
+6. **Saved state**: v10 state files begin with `METHALOX-STATE-V10`. A v9 or v8 `chain_state.bin`, or a v10 file of another chain, is **refused** with an `rm` instruction and left untouched.
 
-A block can be accepted only when it extends the local tip, so it must descend from this genesis. Code cannot stop someone from running an old binary with old state as a separate chain; it makes the new network ignore that chain.
+Because the genesis validator key is a source constant set by the operator (section 5), the v10 genesis hash is known only once that constant is set; the node prints it at startup and in `get_stats`.
 
-The genesis hash of this chain, with the live founder constants below, is:
+## 5. Founder, genesis validator and genesis allocation
 
-`f14c06aa3d182bedde9fe244509fe51f93c25d9e733e975a4c6b1505917a48c1`
+Genesis credits **21,000,000,000 XSX** and a stake of **10,000,000** to the founder address.
 
-## 5. Founder and genesis allocation
+**Live founder address:** `13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93` (unchanged from v9)
 
-Genesis credits **21,000,000,000 XSX** and a stake of **10,000,000** to the founder address, which is the only genesis validator.
+The founder key is an ML-DSA-44 key generated offline by the owner; its private key never enters this repository, any node or any shared machine. **No node needs it.** Instead, genesis registers a separate **genesis validator block key** for the founder address:
 
-**Live founder address:** `13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93`
+- `GENESIS_VALIDATOR_MLDSA_PUBLIC_HEX` in `src/main.rs` holds the ML-DSA-44 *public* block key of the first validator node. It ships as a placeholder; **the node refuses to start until it is set**, and refuses it if it is not a valid 1312-byte ML-DSA-44 key, if it equals the founder key, or if it is a retired key.
+- The key is created on the validator machine with `methalox_end_game validator-keygen` and checked with `check-genesis-validator`.
+- The founder can later replace it with a `RotateValidatorKey` transaction signed on the Mac (cold flow), without touching any node.
 
-That address is `hex(SHA-256(FOUNDER_MLDSA_PUBLIC_HEX))`. The public key is an ML-DSA-44 key generated offline by the owner. The private key never enters this repository, the node, or any shared machine. The node refuses to start if the two constants are placeholders, if the key is not a valid 1312-byte ML-DSA-44 public key, if the address does not match the hash, or if a retired earlier founder key is used. `check-founder` verifies a public pair with the node's own rules. The operational switchover is in `SWITCHOVER.md`.
+The node also refuses to start if the founder constants are placeholders, if the founder key is invalid or does not hash to the address, or if the retired v8 founder is used (it can never mint or receive genesis).
 
-A test-only environment variable, `METHALOX_DEV_FOUNDER_PUBKEY_HEX`, can supply a throwaway founder on the separate chain id `methalox-testnet-v9-dev`. It must never be set on a real node.
+**Dev override (testing only):** `METHALOX_DEV_FOUNDER_PUBKEY_HEX` and `METHALOX_DEV_GENESIS_VALIDATOR_PUBKEY_HEX`, both or neither, select throwaway keys on the separate chain id `methalox-testnet-v10-dev`. Never set them on a real node.
 
 ## 6. Tokenomics and fees
 
 - **Cap**: 105,000,000,000 XSX.
-- **Genesis**: 21,000,000,000 XSX to the founder address above.
-- **Transaction fee**: 0.1% of the amount (10 basis points), in the transferred asset, debited from the sender on top of the amount. **Stake transactions pay no fee.**
-  - 50% goes to the block's validator.
-  - 50% is the founder's share. For XSX, 1% of that share is burned (integer division) and subtracted from circulating supply.
-- **Tail emission** per block: `50 + shortfall / 10,000,000` XSX, where `shortfall = cap − circulating`, never more than the shortfall, distributed pro rata to stakers.
+- **Genesis**: 21,000,000,000 XSX to the founder address.
+- **Transaction fee**: 0.1% (10 basis points) of a `Transfer`, in the transferred asset, debited from the sender on top of the amount. Validator transactions (stake, rotate, unregister) pay no fee.
+  - 50% to the block's proposer.
+  - 50% founder share, credited to the founder constant. For XSX, 1% of that share is burned.
+- **Tail emission** per block: `50 + shortfall / 10,000,000` XSX (never more than the shortfall), shared pro rata among the **eligible** validators (stake and a registered key). Circulating supply grows by exactly the amount credited.
+- **Staking**: only XSX can be staked. There is no unstaking yet: stake stays locked after unregistering.
 
 ## 7. Networking and RPC
 
-P2P is libp2p over TCP, with Noise, Yamux, Gossipsub namespaced by the chain id, mDNS discovery, and sync in batches of 50 blocks. `METHALOX_BOOTNODE` is an optional multiaddr, for example `/ip4/<ip>/tcp/4001/p2p/<peer_id>`.
+P2P is libp2p over TCP with Noise, Yamux, Gossipsub (validated, namespaced by the chain id), mDNS discovery, sync in batches of 50 blocks, and idle connections kept for 120 s. `METHALOX_BOOTNODE` is an optional multiaddr such as `/ip4/<ip>/tcp/4001/p2p/<peer_id>`.
 
-JSON-RPC listens on `0.0.0.0:9933` by default (`METHALOX_RPC_PORT`). Firewall it unless a public RPC is intended. Methods:
+JSON-RPC listens on `0.0.0.0:9933` by default (`METHALOX_RPC_PORT`). Firewall it unless a public RPC is intended.
 
 | Method | Parameters | Result |
 |---|---|---|
-| `submit_tx` | bincode transaction bytes | `"Transaction submitted successfully"` or an error. Duplicates (same sender, asset and nonce) are rejected. |
-| `get_balance` | `(address, asset)` | balance, or 0 if unknown |
-| `get_nonce` | `(address, asset)` | last used nonce (the next transaction uses this value plus one) |
-| `get_block` | `index` | the block, or null |
-| `get_stats` | none | `height`, `circulating`, `validators`, `total_stake`, `chain_id`, `genesis_hash` |
-
-There is no `get_account` method.
+| `submit_tx` | bincode transaction bytes | accepted, or an error (invalid signature for this chain id, bad nonce, duplicate, ...) |
+| `get_balance` | `(address, asset)` | balance, or 0 |
+| `get_nonce` | `(address, asset)` | last used nonce |
+| `get_block` | `index` | the canonical block, or null |
+| `get_stats` | none | `height, circulating, validators, total_stake, chain_id, genesis_hash, finalized_height` |
+| `get_head` | none | `height, hash, slot, finalized_height, finalized_hash, fork_candidates` |
+| `get_validators` | none | per validator: `address, stake, key_id, eligible` |
+| `get_equivocations` | none | stored equivocation evidence |
 
 ## 8. Persistence
 
-State is serialized with bincode and saved on graceful shutdown, every tenth produced block, and after every accepted incoming block. Writes are atomic. A state file from another chain, or one that cannot be decoded, is refused with a `rm` instruction and is left unmodified.
+State (canonical chain, side branches, equivocation evidence) is saved on shutdown (Ctrl-C or SIGTERM), every tenth produced block and after accepted incoming blocks, atomically. The ledger snapshots of the blocks above the finality checkpoint are saved with it, so fork choice continues after a restart. A file of another chain or version is refused and never overwritten.
 
-## 9. Event Horizon Wallet (Methalox)
+## 9. Validator keys on the node
 
-The reference wallet lives in its own repository, `Methalox_Wallet`. The product name is Event Horizon Wallet; the app, the CLI and the GUI window are called Methalox.
+- `methalox_end_game validator-keygen [PATH]` creates an ML-DSA-44 block key: file mode **0600**, parent directory 0700, never overwritten, refused inside a git checkout. Default path `$HOME/.methalox/validator.key`, or `METHALOX_VALIDATOR_KEY`. A `validator.key.pub` file holds the public key in hex; `validator.key.last-slot` is the double-signing guard.
+- The node refuses to load a key file that is group- or world-readable or lies inside a git repository.
+- `validator-pubkey` prints the public key; `validator-pop <STAKER_ADDRESS>` prints the proof of possession for a registration.
+- A node whose key is not registered on chain follows only. `METHALOX_NODE_ADDRESS` is ignored since v10: a node produces for the address its key is registered to.
 
-- **Accounts**: many accounts in one encrypted keystore (Argon2id and XChaCha20-Poly1305): hot, cold, watch-only, Ledger, Trezor and Tangem. ML-DSA-44 is the default.
-- **Hot mode**: build, sign and submit in one step, on this machine, for a hot account (or a connected Ledger / Trezor).
-- **Cold (air-gapped) mode**: an online machine exports an unsigned transaction as a file or multi-part QR codes; an offline machine signs it; the signed file is verified with the node's rules and broadcast. The secret never touches the online machine. Watch-only accounts on the online machine hold only the public key.
-- **Ledger and Trezor**: USB, BIP-44 path `m/44'/60'/0'/0/i`, EIP-191 66-byte signatures.
-- **Tangem Ring / Wallet 2.0**: the official Tangem app signs over WalletConnect v2 through a local loopback bridge; pairing recovers the key from a challenge signature. A raw 64-byte hash signature can still be imported.
-- **Founder tooling**: `methalox account export-founder` prints only the two public founder constants. It does not read the secret.
+## 10. Event Horizon Wallet (Methalox)
 
-The keystore is real encryption, not audited, and secrets are not wiped from memory after use. Treat it as development-grade. Hardware paths and the Tangem bridge have been tested against simulators and a fake Tangem app, not yet against real devices. Full commands, build flags and security notes are in the wallet README.
+The wallet lives in its own repository, `Methalox_Wallet` (branch `v10`). It signs for `methalox-testnet-v10` by default (`--chain-id` / `METHALOX_CHAIN_ID` for the dev chain), writes the chain id into air-gap files (format `/2`), checks that the node reports the same chain id before submitting, and verifies a validator registration's proof of possession before signing. Commands: `methalox send --stake --validator-pubkey-file ... --validator-pop ...`, `methalox validator rotate`, `methalox validator unregister` (each also as an unsigned file for the cold flow). The GUI's send form has the same validator fields.
 
-## 10. Security model
+The keystore is real encryption (Argon2id, XChaCha20-Poly1305) but unaudited. Hardware paths were tested against simulators and a fake Tangem app, not real devices.
 
-The following limitations are current behaviour, not future work disguised as features.
+## 11. Security model and open limits
 
-**Blocks are not signed.** `Block.signature` is empty and is not verified (a non-empty signature is only checked for size). A block's validator is a string in the header. Any process started with `METHALOX_NODE_ADDRESS` set to a current validator address can produce blocks for that validator **without any private key**, and honest peers will accept those blocks if they extend the tip and pass eligibility and transaction checks. At genesis the only validator is the founder, so a rogue v9 node started with the founder address can produce founder blocks.
+What v10 guarantees, given honest majority of stake online and the checks above:
 
-That does **not** let the attacker spend the founder's 21 billion XSX, or anyone else's balance: spending still requires a valid transaction signature. Tail rewards and the validator's fee share are credited to the address in the block (the founder, if the rogue node impersonates the founder). The founder rake is always credited to the founder constant, not to an arbitrary address. An attacker therefore cannot redirect the genesis allocation or the founder rake to themselves. They can race or fork with another node that uses the same validator address (there is no fork choice beyond "first valid next block"). Once other accounts stake, a rogue node started with a staker's address can collect that staker's block rewards and fee share without that staker's key.
+- Nobody can produce a block that honest nodes accept without the registered block key of that slot's leader. Unsigned, forged, unregistered and out-of-turn blocks are rejected and their senders banned (tested in unit tests and in a live four-node test with two adversarial nodes).
+- A validator that signs two blocks for one slot cannot win a fork with them, and the evidence is public.
+- Reorgs deeper than 64 blocks are impossible; equal-weight forks resolve the same way on every node.
+- v9 peers, gossip, state and signatures are refused; transaction signatures do not replay across chains.
+- Spending still needs the account key; the founder key is never on a node.
 
-The recommended fix is validator-signed blocks: register a public key at stake time (bound to the address by `hex(SHA-256(key))`), require `Block.signature` over the block hash (which already excludes the signature), and reject unsigned headers. The founder public key is already a chain constant, so founder blocks can be verified from genesis. That change is a later version; it is not implemented in v9.
+Open limits (current behaviour, not hidden):
 
-**The signing message does not include the chain id.** A transaction signed for v9 can be replayed on another chain where the same sender has the same nonce. Gossip, topics, genesis and sync already isolate networks from one another. Adding the chain id to the signed bytes would change the wallet and the wire format together; that decision is still open.
+- **No slashing.** Equivocation is detected, neutralised in fork choice and published, but the stake is not burned.
+- **No unstaking.** Stake stays locked after `UnregisterValidator`.
+- **Predictable leader schedule.** Leaders are known in advance, so a known leader can be targeted with denial of service. A VRF-based private schedule is future work.
+- **Long-range attacks.** Old keys of validators that have left could sign an alternative history from before a node's checkpoint. Nodes that are online keep their checkpoint; a fresh node trusts whichever valid chain it syncs first. Weak-subjectivity checkpoints are future work.
+- **Finality is a local checkpoint, not BFT finality.** A network partition longer than 64 blocks leaves the minority side unable to reorg back; it needs a manual resync (stop, move the state file aside, restart).
+- **Validator key file is plaintext** (0600, outside the repo), not encrypted, because no new dependencies were added. Protect the machine and its backups.
+- **Sync is broadcast over gossip**, not request/response; it is adequate for a small testnet.
+- Hardware wallets are tested only against simulators; JSON-RPC listens on all interfaces; the wallet keystore is unaudited; libp2p identities are classical Ed25519.
 
-**Hardware has not been tested on real devices.** Ledger, Trezor and the Tangem path have been tested against simulated devices and a fake Tangem app that signs the way the official app's source does. A first real-device run should use a small amount.
+## 12. Deployment and environment
 
-Other points: JSON-RPC listens on all interfaces; ML-DSA public keys are checked for length, not for a deeper structure (the address hash is the guard); libp2p identities are classical Ed25519; the wallet keystore is unaudited.
+See `DEPLOYMENT_GUIDE.md` and `SWITCHOVER.md` (v9 → v10 steps and rollback). Environment variables:
 
-## 11. Deployment and environment
+- `METHALOX_VALIDATOR_KEY` — block key path (default `$HOME/.methalox/validator.key` if it exists; none = follower).
+- `METHALOX_STATE_FILE` — default `chain_state.bin`.
+- `METHALOX_PORT` (4001), `METHALOX_RPC_PORT` (9933), `METHALOX_BOOTNODE` (optional).
+- `METHALOX_DEV_FOUNDER_PUBKEY_HEX` + `METHALOX_DEV_GENESIS_VALIDATOR_PUBKEY_HEX` — test only, dev chain.
+- `METHALOX_DEV_ADVERSARY` — only in a build with the `dev-adversary` feature, only on the dev chain; used by `scripts/live_fork_test.sh`.
 
-See `DEPLOYMENT_GUIDE.md` for running a node and `SWITCHOVER.md` for stopping an older node, wiping its state, starting v9 and rolling back. Environment variables:
+## 13. Roadmap
 
-- `METHALOX_NODE_ADDRESS` — this node's 64-hex short address. Default `node_001`, which cannot be a validator. To produce blocks the address must be staked; the founder address is staked at genesis.
-- `METHALOX_STATE_FILE` — default `chain_state.bin`. A file from another chain is refused.
-- `METHALOX_PORT` — P2P port, default 4001.
-- `METHALOX_RPC_PORT` — JSON-RPC port, default 9933.
-- `METHALOX_BOOTNODE` — optional bootstrap multiaddr.
-- `METHALOX_DEV_FOUNDER_PUBKEY_HEX` — test only; never on a real node.
+1. Slashing of equivocation evidence and an unstaking queue.
+2. A private leader schedule (VRF) and weak-subjectivity checkpoints.
+3. Encrypted validator key files.
+4. Request/response sync.
+5. Real-device testing of Ledger, Trezor and Tangem, then dedicated Methalox device apps.
+6. Confidential transactions using `commitment` and `blinding_factor`.
+7. Wallet hardening (audit, zeroization, QR camera in the GUI, verified macOS build).
 
-Several nodes on one machine need different `METHALOX_PORT`, `METHALOX_RPC_PORT` and `METHALOX_STATE_FILE` values.
+## 14. Conclusion
 
-## 12. Roadmap
-
-Intended next work, in rough priority:
-
-1. **Validator-signed blocks**, as sketched in the security model, so a node cannot produce for a validator it does not hold the key for.
-2. **Chain id in the signing message**, if the owner decides to change the wire format, with a matching wallet release.
-3. **Real-device testing** of Ledger, Trezor and a Tangem Ring, then a dedicated Methalox signing app for those devices (clear signing, no EIP-191 wrapper).
-4. **Fork choice and tighter consensus** (competing blocks at the same height, a real VRF if needed).
-5. **Confidential transactions** using the reserved `commitment` and `blinding_factor` fields.
-6. Wallet hardening: audited keystore, memory zeroization, QR camera support in the GUI, a verified macOS build of the CLI.
-
-Open research items from earlier versions that still apply: broader multi-node adversarial testing.
-
-## 13. Conclusion
-
-MethaloxChain v9 is post-quantum by default, accepts hardware-wallet signatures on a narrowly specified secp256k1 path, binds every network to a chain id and genesis, and ships with a live founder public key whose private key stays offline. The Event Horizon Wallet covers hot, cold and hardware use. The protocol is under active development. Unsigned blocks and the missing chain id in signatures are the two most important security gaps and are called out as such.
+MethaloxChain v10 closes the main gap of v9: blocks are now signed with registered post-quantum keys, one leader per slot is enforced on every path, and fork choice is deterministic with a finality checkpoint and equivocation detection. Signatures are bound to the chain id. The remaining limits are listed above.
 
 ## IMPORTANT LEGAL DISCLAIMER – READ CAREFULLY
 

@@ -1,47 +1,34 @@
-# MethaloxChain Node Deployment Guide (v9)
+# MethaloxChain Node Deployment Guide (v10)
 
-Experimental research node. No real value. This guide is for running a v9 node (`methalox-testnet-v9`).
-For moving off an older chain, follow **[SWITCHOVER.md](SWITCHOVER.md)** first.
+Experimental research node. No real value. This guide is for running a v10 node (`methalox-testnet-v10`).
+v9 (`methalox-testnet-v9`) is the previous version. For moving off v9, follow **[SWITCHOVER.md](SWITCHOVER.md)** first.
 
 ## Requirements
 
 - Linux (tested on Ubuntu 22.04 and similar)
-- Rust 1.85 or newer via rustup
+- Rust 1.85 via rustup (tested with rustc 1.85.1)
 - Open ports: P2P (default 4001) and, only if you want a reachable RPC, JSON-RPC (default 9933)
 
-The deployment examples below may mention a cloud provider for illustration. A Methalox node can run on any compatible Linux host that allows this use in its terms of service. Review that policy yourself.
+The deployment examples may mention a cloud provider for illustration. A Methalox node can run on any compatible Linux host that allows this use in its terms of service. Review that policy yourself.
 
 ## Before the first start
 
-The live founder constants are already set in `src/main.rs`.
+- The live founder constants are set in `src/main.rs` (founder `13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93`). The founder private key stays offline; no node needs it.
+- **The genesis validator constant `GENESIS_VALIDATOR_MLDSA_PUBLIC_HEX` must be set** to the public block key of the first validator (`methalox_end_game validator-keygen`, then `check-genesis-validator`). The node refuses to start while it is a placeholder. All nodes of the network must be built with the same value. Steps: SWITCHOVER.md, sections 2 and 3.
+- A state file of another chain or version (for example a v9 `chain_state.bin`) is refused; move it away after you have a backup.
 
-**Founder address:** `13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93`
-
-The founder private key stays offline with the owner. Recheck a public pair if you need to:
-
-```bash
-cargo build --release
-./target/release/methalox_end_game check-founder "<PUBLIC_KEY_HEX>" "13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93"   # must print OK
-```
-
-The node refuses to start if the constants are reverted to placeholders, if the key is invalid, or if a retired earlier founder is used. A state file from another chain (for example a v8 `chain_state.bin`) is refused; remove it after you have a backup.
-
-## Quick start
+## Build
 
 ```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-source "$HOME/.cargo/env"
-git clone https://github.com/jonnydreamwalker/Methalox_Blockchain.git
-cd Methalox_Blockchain
-git checkout methalox-v9    # until this branch is merged
+git checkout methalox-v10
 cargo build --release
-cargo test
+cargo test --release
 ```
 
 ## Environment variables
 
 ```bash
-export METHALOX_NODE_ADDRESS=13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93          # 64-hex short address, hex(SHA-256(public key))
+export METHALOX_VALIDATOR_KEY=$HOME/.methalox/validator.key   # validators only; mode 0600, outside any git checkout
 export METHALOX_STATE_FILE=chain_state.bin
 export METHALOX_PORT=4001
 export METHALOX_RPC_PORT=9933
@@ -49,46 +36,41 @@ export METHALOX_RPC_PORT=9933
 export METHALOX_BOOTNODE=/ip4/x.x.x.x/tcp/4001/p2p/<peer_id>
 ```
 
-- `METHALOX_NODE_ADDRESS`: this node's validator address. Default `node_001`, which cannot be a validator. **To produce blocks the address must have stake.** The founder address is staked at genesis.
-- `METHALOX_STATE_FILE`: path to the state file (default `chain_state.bin`). Use a different file for each process on the same machine. A file written by another chain is refused and is not overwritten.
-- `METHALOX_PORT`: P2P listen port (default 4001). Open it between nodes.
-- `METHALOX_RPC_PORT`: JSON-RPC port (default 9933). The server listens on all interfaces; firewall it unless you intend a public RPC.
-- `METHALOX_BOOTNODE`: optional bootstrap multiaddr.
-- `METHALOX_DEV_FOUNDER_PUBKEY_HEX`: **testing only.** Uses the given public key as founder on a separate `-dev` chain id. Never set it on a real node.
-
-Genesis is deterministic for a given chain id and founder.
+- `METHALOX_VALIDATOR_KEY`: the ML-DSA-44 block key file. If unset, `$HOME/.methalox/validator.key` is used when it exists; otherwise the node is a follower. A key that is not registered on chain makes the node follow until a `Stake` transaction registers it.
+- `METHALOX_STATE_FILE`: one file per process. A file of another chain is refused and not overwritten.
+- `METHALOX_PORT`: P2P listen port. `METHALOX_RPC_PORT`: JSON-RPC port (listens on all interfaces; firewall it unless public RPC is intended). `METHALOX_BOOTNODE`: optional bootstrap multiaddr.
+- `METHALOX_NODE_ADDRESS`: ignored since v10 (a node produces for the address its key is registered to).
+- `METHALOX_DEV_FOUNDER_PUBKEY_HEX` + `METHALOX_DEV_GENESIS_VALIDATOR_PUBKEY_HEX`: **testing only**, both or neither; separate `methalox-testnet-v10-dev` chain. Never on a real node.
 
 ## Run
 
 ```bash
 ./target/release/methalox_end_game
+# or: nohup ./target/release/methalox_end_game > methalox.log 2>&1 &
 ```
 
-Or in the background:
-
-```bash
-nohup ./target/release/methalox_end_game > methalox.log 2>&1 &
-```
-
-Expected first lines include `MethaloxChain node v9 | chain id: methalox-testnet-v9`, the founder address, a genesis hash of `f14c06aa3d182bedde9fe244509fe51f93c25d9e733e975a4c6b1505917a48c1` on a fresh start, and `JSON-RPC server listening`.
+Expected first lines include `MethaloxChain node v10 | chain id: methalox-testnet-v10`, the founder address, the genesis validator key id, `Genesis hash: <64 hex>` and, on the validator, `Validator: block key registered to 13a3df12...` followed by `BLOCK PRODUCED` lines (one leader per 2-second slot).
 
 Verify:
 
 ```bash
 curl -s -X POST -H 'content-type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"get_stats","params":[]}' http://127.0.0.1:9933
+curl -s -X POST -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"get_head","params":[]}' http://127.0.0.1:9933
 ```
 
-`chain_id` must be `methalox-testnet-v9`. `get_balance` of the founder address must be at least 21,000,000,000 XSX.
+`chain_id` must be `methalox-testnet-v10` and `genesis_hash` the same on every node.
 
 ## Multiple nodes on one machine
 
-Use a different `METHALOX_PORT`, `METHALOX_RPC_PORT` and `METHALOX_STATE_FILE` for each process. Point later nodes at the first with `METHALOX_BOOTNODE`.
+Use a different `METHALOX_PORT`, `METHALOX_RPC_PORT`, `METHALOX_STATE_FILE` and key file for each process. Point later nodes at the first with `METHALOX_BOOTNODE`. Never run two nodes with the same block key: each would sign its own block for the same slot, which is an equivocation (both blocks weigh nothing). The guard file `validator.key.last-slot` protects only one node per key file.
 
 ## Notes
 
-- State is saved to the configured file on shutdown, periodically, and after accepted incoming blocks.
+- Logs show `REJECTED block ... : <reason>`, `PENALTY` and `BANNED peer` for invalid blocks and their senders, and `REORG` when a heavier branch replaces the tip.
+- State is saved on shutdown (Ctrl-C or SIGTERM), every tenth produced block and after accepted incoming blocks.
+- Open protocol limits (no slashing, no unstaking, predictable leaders, local finality checkpoint, plaintext key file) are in the white paper, section 11.
 - This is research software. See LEGAL_DISCLAIMER.md.
-- Known protocol limitations (unsigned blocks, no chain id in the signing message) are described in the white paper and in SWITCHOVER.md. They are not solved by deployment settings.
 
 **Last updated**: December 6, 2026

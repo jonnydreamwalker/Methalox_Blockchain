@@ -1,168 +1,173 @@
-# Switchover to MethaloxChain v9 (new founder, new chain)
+# Switchover from MethaloxChain v9 to v10 (signed blocks, new chain)
 
-v9 is a **new chain**: new chain id (`methalox-testnet-v9`), new genesis, new founder. v8 state, v8 peers
-and the v8 founder key are not carried over. The founder private key was created **only on the owner's
-Mac**, never on a server, never in a repository. This guide moves nothing secret anywhere: the node
-only ever holds the founder's *public* key and *address*.
+v10 is a **new chain**: chain id `methalox-testnet-v10`, a new genesis, signed blocks and strong fork
+prevention. **v9 (`methalox-testnet-v9`, branch `methalox-v9`, desktop copy `Methalox_v9/`) is the
+previous version** and stays as it is; you can roll back to it (step 9). v9 state, v9 peers and v9
+transaction signatures are not carried over: v10 refuses all of them.
 
-**Live founder address (already set in `src/main.rs`):** `13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93`
+The **founder is unchanged** (`13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93`), and its
+private key stays offline on the owner's Mac. **No node needs the founder private key.** What is new:
+the first validator node needs its own ML-DSA-44 **block key**, whose *public* key you put into the
+source as the genesis validator before the first start.
 
-The founder public constants are in the source. What remains is the operational switchover on the
-machine that currently runs the old node: copy or pull this branch locally, build, stop the old
-node, back up and remove the old state, start v9, and verify. There is no git push involved; you
-can copy the folder or fetch the `methalox-v9` branch from a local clone.
-
-Conventions: `$NODE` = the node source tree (this repo). Commands marked **[node]** run on the
-machine that currently runs the old node. Commands marked **[Mac]** are the already-completed
-founder-key steps, kept here as a record.
+Conventions: `$NODE` = the v10 node source tree (`Warroom Blockchain` on branch `methalox-v10`, or the
+desktop project `Methalox_v10/`). **[validator]** = the machine that will run the first v10 validator.
+**[Mac]** = the owner's Mac with the founder keystore.
 
 ---
 
-## Operational checklist (the machine that runs the old node)
+## 0. Before you start
 
-### 0. Before you start
+* Keep the v9 binary and the v9 `chain_state.bin` for rollback. Nothing below deletes them before you
+  have copies.
+* Rust 1.85 (`rustc --version`).
+* Rebuild the wallet from branch `v10` (it signs for `methalox-testnet-v10`; the v9 wallet cannot sign
+  for v10 and the v10 wallet cannot sign for v9).
 
-* Keep the v8 binary and the current `chain_state.bin` (see Rollback). Nothing below deletes them
-  before you have copies.
-* You need Rust >= 1.85 (`rustc --version`).
-* Confirm the source has the live founder constants (address `13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93`). Recheck if you want:
+## 1. [validator] Get the v10 source and build
 
-```bash
-cd $NODE
-./target/release/methalox_end_game check-founder "<FOUNDER_MLDSA_PUBLIC_HEX>" "13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93"
-# OK: founder address 13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93 = hex(SHA-256(ML-DSA-44 public key, 1312 bytes))
-```
-
-A wrong length, wrong address, a placeholder, or the retired v8 founder is refused. The node also
-refuses to start if those constants are ever reverted to placeholders.
-
-### 1. Get the v9 source onto the machine (no push required)
-
-Either copy the `Warroom Blockchain` folder (branch `methalox-v9`) onto the machine, or in an
-existing clone of this repo:
-
-```bash
-git fetch <your-local-or-already-copied-remote>   # only if you already have one; do not need a push
-git checkout methalox-v9
-```
-
-### 2. Build
+Copy the `Methalox_v10/` desktop project, or in an existing clone: `git checkout methalox-v10` (no push
+or pull is needed if you copy the folder).
 
 ```bash
 cd $NODE
 cargo build --release
-cargo test                     # 29 unit tests; they use their own in-memory throwaway founder
+cargo test --release           # 50 tests; they use in-memory throwaway keys
 ```
 
-### 3. Stop the old node and wipe the old state
+## 2. [validator] Create the genesis validator block key
 
 ```bash
-# Stop the old node cleanly (Ctrl-C saves its state), or kill the PID of YOUR node only.
+./target/release/methalox_end_game validator-keygen
+# Validator key created: /home/<you>/.methalox/validator.key (mode 0600; keep it on this machine, back it up offline)
+# Public key file:       /home/<you>/.methalox/validator.key.pub
+# Public key (hex):      <2624 hex characters>
+```
+
+* The key file is created with mode 0600 in a 0700 directory and is never overwritten. The node
+  refuses to use a key file that others can read or that lies inside a git checkout. Use another
+  path with `validator-keygen /path/to/validator.key` and `METHALOX_VALIDATOR_KEY=/path/to/validator.key`.
+* Back the key file up offline. It is **not encrypted** (open limit); protect the machine. If it is
+  lost or leaks, the founder replaces it with a `RotateValidatorKey` transaction (step 8).
+* Never put the key file (or anything `*.key`) into a repository.
+
+## 3. [validator] Set the genesis validator constant
+
+Copy the **public** key (`cat ~/.methalox/validator.key.pub`) into `src/main.rs`:
+
+```rust
+const GENESIS_VALIDATOR_MLDSA_PUBLIC_HEX: &str = "<2624 hex characters from validator.key.pub>";
+```
+
+In the desktop project also refresh the mirror: `cp src/main.rs methalox_v10.rs`. Then:
+
+```bash
+cargo build --release
+./target/release/methalox_end_game check-genesis-validator "$(cat ~/.methalox/validator.key.pub)"
+# OK: genesis validator key id <64 hex> (ML-DSA-44, 1312 bytes, not the founder key)
+```
+
+The node refuses to start while the constant is a placeholder, if it is not a valid ML-DSA-44 key, or
+if it equals the founder key. Every v10 node of the network must be built with the **same** constant
+(it is part of the genesis hash).
+
+## 4. [validator] Stop v9 and move its state away
+
+```bash
+# Stop the v9 node cleanly (Ctrl-C saves its state), or kill the PID of YOUR node only.
 mkdir -p ~/methalox-backup
-cp chain_state.bin ~/methalox-backup/chain_state.v8.bin     # keep a copy for rollback
-# If METHALOX_STATE_FILE is set, copy and remove THAT path too.
+cp chain_state.bin ~/methalox-backup/chain_state.v9.bin      # keep it for rollback
 rm chain_state.bin
-# and, if set:  rm "$METHALOX_STATE_FILE"
+# If METHALOX_STATE_FILE was set, back up and remove THAT path instead.
 ```
 
-Do not skip the `rm`: v9 refuses to start on a state file from another chain (step 5), so the old
-file would simply block the start.
+v10 refuses a v9 file instead of overwriting it, so the old file would only block the start:
 
-### 4. Start v9
+```
+ERROR: state file chain_state.bin is not a v10 state file: it is probably a chain_state.bin of a retired
+chain (methalox-testnet-v9, methalox-testnet-v8). ... Remove it to start the v10 chain: rm chain_state.bin
+```
+
+## 5. [validator] Start v10
 
 ```bash
-METHALOX_NODE_ADDRESS=13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93 ./target/release/methalox_end_game
+export METHALOX_VALIDATOR_KEY=$HOME/.methalox/validator.key     # or rely on the default path
+./target/release/methalox_end_game
 ```
 
 Expected first lines:
 
 ```
-MethaloxChain node v9 | chain id: methalox-testnet-v9
+MethaloxChain node v10 | chain id: methalox-testnet-v10
 Founder address verified: 13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93 (SHA-256 of ML-DSA-44 key)
+Genesis validator key id: <64 hex>
+Validator key loaded from /home/<you>/.methalox/validator.key (key id <same 64 hex>)
 No saved state found — starting fresh genesis
-Genesis hash: <64 hex>
+Genesis hash: <64 hex>            <- write this down; every v10 node must print the same
+Validator: block key registered to 13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93
 JSON-RPC server listening on 0.0.0.0:9933
+BLOCK PRODUCED #1 slot ... by 13a3df12...
 ```
 
-Never set `METHALOX_DEV_FOUNDER_PUBKEY_HEX` on a real node: it is a test-only override that moves the
-node to the separate chain id `methalox-testnet-v9-dev` and prints a warning.
+`METHALOX_NODE_ADDRESS` is ignored since v10 (the node prints a note). Never set the
+`METHALOX_DEV_*` variables on a real node: they move it to `methalox-testnet-v10-dev`.
 
-### 5. Verify
+Follower nodes: build with the same constant, start without a key (or with their own unregistered key),
+set `METHALOX_BOOTNODE=/ip4/<validator ip>/tcp/4001/p2p/<peer id from the validator log>`.
+
+## 6. Verify
 
 ```bash
-curl -s -X POST -H 'content-type: application/json' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"get_stats","params":[]}' http://127.0.0.1:9933
-# "chain_id":"methalox-testnet-v9", "genesis_hash":"<same as the log>", "validators":1, "total_stake":10000000
-
-curl -s -X POST -H 'content-type: application/json' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"get_balance","params":["13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93","XSX"]}' http://127.0.0.1:9933
-# >= 21000000000 (genesis allocation + block rewards; fees add to it)
-
-curl -s -X POST -H 'content-type: application/json' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"get_balance","params":["87ec25a18ca508c24fe5eb4099ade846cd38a7159a828d2fb94fa70b6a7937f9","XSX"]}' http://127.0.0.1:9933
-# 0  (the retired v8 founder holds nothing on the new chain)
+rpc() { curl -s -X POST -H 'content-type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":${2:-[]}}" http://127.0.0.1:9933; echo; }
+rpc get_stats        # "chain_id":"methalox-testnet-v10", "genesis_hash":"<as in the log>", "validators":1, "total_stake":10000000
+rpc get_head         # height grows about one block per 2-second slot; finalized_height = height - 64
+rpc get_validators   # founder address, stake 10000000, key_id = genesis validator key id, eligible true
+rpc get_balance '["13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93","XSX"]'   # >= 21000000000
+rpc get_balance '["87ec25a18ca508c24fe5eb4099ade846cd38a7159a828d2fb94fa70b6a7937f9","XSX"]'   # 0 (retired v8 founder)
+rpc get_equivocations   # []
 ```
 
-Old state is refused (this only reads the file; it does not modify it):
+v9 peers are refused: they gossip on `/methalox-testnet-v9/1.1.0` and topics `methalox-testnet-v9/*`;
+v10 uses `/methalox-testnet-v10/1.1.0`, `methalox-testnet-v10/*`, and every block and sync message is
+bound to the v10 chain id and genesis. A v9 transaction signature does not verify on v10.
+
+## 7. [Mac] Wallet
+
+Build the wallet from branch `v10`. It signs for `methalox-testnet-v10` by default and refuses to
+submit to a node that reports another chain id. Founder transactions work as before (`methalox send
+--from founder ...`, or the cold flow `create-unsigned` / `sign-offline` / `broadcast`). Unsigned files
+from the v9 wallet (format `/1`) are refused; create them again with the v10 wallet.
+
+## 8. Adding validators and rotating keys
+
+* **New validator**: on its machine `methalox_end_game validator-keygen`, then
+  `methalox_end_game validator-pop <STAKER_ADDRESS>` (prints the proof of possession). In the wallet:
+  `methalox send --from <staker> --stake --amount <N> --validator-pubkey-file validator.key.pub --validator-pop <POP>`.
+  The staker's account key signs the stake; the block key never leaves the validator machine. The
+  validator starts producing once the stake is in a block.
+* **Rotate the genesis validator key** (lost or leaked key, or moving the validator): create a new key
+  on the new machine, `validator-pop 13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93`,
+  then on the Mac `methalox validator rotate --from founder --validator-pubkey-file <pub> --validator-pop <POP>`
+  (add `--unsigned-out rotate.json` for the cold flow). The founder key signs; no node ever sees it.
+* **Stop a validator**: `methalox validator unregister --from <staker>` (the stake stays locked; the last
+  validator cannot unregister).
+
+## 9. Rollback to v9
+
+Rollback returns you to the v9 chain; everything done on v10 stays on v10 only.
 
 ```bash
-METHALOX_STATE_FILE=~/methalox-backup/chain_state.v8.bin ./target/release/methalox_end_game
-# ERROR: state file ... belongs to a different chain ... It is probably a v8 chain_state.bin ... rm ...   (exit 1)
+# stop v10 (Ctrl-C, or kill the PID of your v10 node)
+mv chain_state.bin ~/methalox-backup/chain_state.v10.bin       # keep v10 state in case you switch again
+cp ~/methalox-backup/chain_state.v9.bin chain_state.bin
+# start the v9 binary (Methalox_v9/target/release/methalox_end_game, branch methalox-v9) with its usual env
 ```
 
-Old peers are refused: v8 nodes gossip on `/meshsub/1.1.0` and topics `methalox-*`; v9 speaks
-`/methalox-testnet-v9/1.1.0` and topics `methalox-testnet-v9/*`, and every sync message carries the
-genesis hash. A v8 node that connects over TCP exchanges no blocks or transactions with v9. (TCP and
-mDNS discovery still connect; nothing is accepted.) The v9 log never shows `Accepted incoming block`
-for a v8 peer.
-
-### 6. Back up the founder keystore (offline)
-
-This was done when the key was created. Recheck:
-
-* The encrypted keystore (`methalox-founder-keystore.json`) is on **two** offline media, kept in
-  different places. The file is encrypted, but treat it as a secret.
-* The passphrase is stored separately (password manager + a paper copy in a safe), never next to the file.
-* Prove the backup works, on the Mac: `METHALOX_KEYSTORE=<backup copy> ./target/release/methalox account export-founder founder`
-  must print the same two constant lines (address `13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93`).
-* Losing the keystore or the passphrase means the founder allocation can never be spent. There is no
-  recovery. A founder transaction is signed by `methalox send --from founder ...` on the Mac (or on an
-  offline machine via `create-unsigned` / `sign-offline` / `broadcast`, see the wallet README).
-* Preferred operation: keep the founder key offline (cold flow) and move working funds to other
-  accounts (hot ML-DSA or hardware) with small amounts first.
-
-### 7. Hardware wallets and Tangem
-
-Ledger, Trezor and Tangem accounts use secp256k1 and sign an EIP-191 `personal_sign` of the SHA-256
-of the transaction; v9 verifies that form (by recovering the signer key) and also plain ECDSA with
-high-S normalised. Fund one with a small amount first (a normal transfer from the founder to its
-address), then spend from it.
-
-* Tangem Ring / Wallet 2.0: follow `docs/TANGEM.md` in the wallet repo (WalletConnect project id,
-  pairing, funding, signing). It has been tested end to end only with a fake Tangem app, not yet with
-  a real Ring.
-* Ledger / Trezor: see the wallet README (`methalox ledger pair`, `methalox trezor pair`,
-  `sign-offline --hardware ledger|trezor`). Only tested against simulated devices so far.
-
-### 8. Rollback
-
-Rollback returns you to the old v8 chain; everything done on v9 (balances, transactions) stays on the
-v9 chain only.
-
-```bash
-# stop v9 (Ctrl-C, or kill the PID of your v9 node)
-mv chain_state.bin ~/methalox-backup/chain_state.v9.bin          # keep v9 state in case you switch again
-cp ~/methalox-backup/chain_state.v8.bin chain_state.bin          # or the path METHALOX_STATE_FILE uses
-# start the v8 binary you kept (Methalox_v8/target/release/methalox_end_game) with its usual env
-```
-
-To undo a source change: `git checkout -- src/main.rs` or switch back to the branch you were on.
-The v8 founder key is retired by v9, so rolling back means running the old chain with the old key.
-Decide that deliberately.
+Use the v9 wallet build (wallet `main`) for v9: v10 wallet signatures are bound to the v10 chain id.
 
 ---
 
-## Already completed: founder key on the Mac
+## Record: founder key on the Mac (already completed in v9, unchanged)
 
 The owner generated the founder ML-DSA-44 keypair offline, stored the private key on an external
 drive, and supplied only the public key and short address. Those two constants are now in
@@ -211,21 +216,20 @@ These two lines are the only thing that leaves the Mac. Never send the keystore 
 passphrase to anyone (including support chats and assistants).
 
 If the constants ever had to be pasted again: put them in the `FOUNDER CONSTANTS` block of
-`$NODE/src/main.rs` (same names, same order). If your tree keeps a mirror copy `methalox_v9.rs`,
-refresh it with `cp src/main.rs methalox_v9.rs`. Then `cargo build --release && cargo test`.
+`$NODE/src/main.rs` (same names, same order). If your tree keeps a mirror copy `methalox_v10.rs`,
+refresh it with `cp src/main.rs methalox_v10.rs`. Then `cargo build --release && cargo test`.
 
 ---
 
-## Open items (known, documented, not changed here)
+---
 
-* **Chain id is not in the transaction signing message.** A transaction signed for v9 could be replayed
-  on another chain where the same sender has the same nonce. The chain id already separates networks
-  (gossip protocol, topics, genesis, sync). Adding it to the signing message changes the wire format and
-  needs the wallet to change with it; it is the owner's decision.
-* **Blocks are not signed.** `Block.signature` is still empty and not verified (v8 behaviour): a block's
-  validator is just an address in the block, so any node started with `METHALOX_NODE_ADDRESS=<validator
-  address>` can produce blocks for that validator. The founder key is therefore not needed to run a
-  founder node, and fees/rewards of a validator go to its address. Fix: validators need on-chain public
-  keys and block signatures.
-* ML-DSA public keys have no structural validity check beyond the 1312-byte length; the address hash
-  is the guard.
+## Open limits (known, documented)
+
+* No slashing of equivocation and no unstaking yet.
+* The leader schedule is predictable (denial of service on a known leader is possible).
+* Finality is a local 64-block checkpoint; a partition longer than that needs a manual resync
+  (stop, move the state file aside, restart and sync).
+* The validator key file is plaintext (0600, outside any repository).
+* Hardware wallets are tested only against simulators.
+
+See the white paper, section 11.
