@@ -260,7 +260,7 @@ impl MethaloxChain {
             return Err("Invalid nonce".to_string());
         }
 
-        let fee = tx.amount * TX_FEE_BPS / 10000;
+        let fee = if matches!(tx.kind, TransactionKind::Stake { .. }) { 0 } else { tx.amount * TX_FEE_BPS / 10000 };
         if balance < tx.amount + fee {
             return Err("Insufficient balance".to_string());
         }
@@ -327,9 +327,24 @@ impl MethaloxChain {
         self.tx_pool.clear();
 
         let mut valid_txs = Vec::new();
+        let mut running_balances = self.balances.clone();
         for tx in tx_pool_snapshot {
-            if self.validate_tx(&tx).is_ok() {
-                valid_txs.push(tx);
+            // Sequential check against running candidate balances
+            let (bal, _) = running_balances
+                .get(&tx.from)
+                .and_then(|m| m.get(&tx.asset))
+                .copied()
+                .unwrap_or((0, 0));
+            let fee = if matches!(tx.kind, TransactionKind::Stake { .. }) { 0 } else { tx.amount * TX_FEE_BPS / 10000 };
+            if bal >= tx.amount + fee && self.validate_tx(&tx).is_ok() {
+                valid_txs.push(tx.clone());
+                // Update running balance for next tx
+                let entry = running_balances
+                    .entry(tx.from.clone())
+                    .or_insert(HashMap::new())
+                    .entry(tx.asset.clone())
+                    .or_insert((0, 0));
+                entry.0 = entry.0.saturating_sub(tx.amount + fee);
             }
         }
 
@@ -387,8 +402,9 @@ impl MethaloxChain {
                 *val_balance += validator_share;
 
                 if asset == "XSX" {
-                    let burn_amount = (founder_rake as f64 * XSX_BURN_RATE) as u64;
+                    let burn_amount = founder_rake / 100; // 1% integer burn
                     let founder_keep = founder_rake - burn_amount;
+                    self.xsx_circulating = self.xsx_circulating.saturating_sub(burn_amount);
                     let (founder_balance, _) = Self::get_balance_mut(&mut self.balances, FOUNDER_ADDRESS, &asset);
                     *founder_balance += founder_keep;
                 } else {
@@ -443,8 +459,9 @@ impl MethaloxChain {
             *val_balance += validator_share;
 
             if asset == "XSX" {
-                let burn_amount = (founder_rake as f64 * XSX_BURN_RATE) as u64;
+                let burn_amount = founder_rake / 100; // 1% integer burn
                 let founder_keep = founder_rake - burn_amount;
+                self.xsx_circulating = self.xsx_circulating.saturating_sub(burn_amount);
                 let (founder_balance, _) = Self::get_balance_mut(&mut self.balances, FOUNDER_ADDRESS, &asset);
                 *founder_balance += founder_keep;
             } else {
@@ -490,7 +507,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rpc_chain = chain.clone();
     let tx_sender_rpc = tx_gossip_sender.clone();
     tokio::spawn(async move {
-        let server = ServerBuilder::default().build("0.0.0.0:9933").await.unwrap();
+        let rpc_port = std::env::var("METHALOX_RPC_PORT").unwrap_or_else(|_| "9933".to_string());
+        let server = ServerBuilder::default().build(format!("0.0.0.0:{}", rpc_port)).await.unwrap();
         let mut module = RpcModule::new(());
         let _ = module.register_async_method("submit_tx", move |params, _| {
             let rpc_chain = rpc_chain.clone();
