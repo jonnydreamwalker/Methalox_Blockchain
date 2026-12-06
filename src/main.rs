@@ -431,6 +431,7 @@ impl MethaloxChain {
             }
 
             self.distribute_tail_reward();
+            self.save_to_disk();
             true
         } else {
             false
@@ -597,7 +598,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             if let Ok(tx) = bincode::deserialize::<Transaction>(&message.data) {
                                 let mut chain = chain_clone.lock().unwrap();
                                 if chain.validate_tx(&tx).is_ok() {
-                                    chain.tx_pool.push(tx);
+                                    let already = chain.tx_pool.iter().any(|existing| 
+                                        existing.from == tx.from && existing.nonce == tx.nonce && existing.asset == tx.asset
+                                    );
+                                    if !already {
+                                        chain.tx_pool.push(tx);
+                                    }
                                 }
                             }
                         } else if message.topic == sync_topic.hash() {
@@ -606,7 +612,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     SyncMessage::RequestBlocks { from_index } => {
                                         let chain = chain_clone.lock().unwrap();
                                         if (from_index as usize) < chain.blocks.len() {
-                                            let blocks = chain.blocks[from_index as usize..].to_vec();
+                                            let end = (from_index as usize + 50).min(chain.blocks.len());
+                                            let blocks = chain.blocks[from_index as usize..end].to_vec();
                                             let resp = SyncMessage::BlocksResponse { blocks };
                                             if let Ok(bytes) = bincode::serialize(&resp) {
                                                 let _ = swarm.behaviour_mut().gossipsub.publish(sync_topic.clone(), bytes);
@@ -631,4 +638,5 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 // יְהֹוָה יִרְאֶה
+
 
