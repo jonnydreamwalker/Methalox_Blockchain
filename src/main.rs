@@ -7,13 +7,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::stream::StreamExt;
 
-use libp2p::{
+use libp2p::{SwarmBuilder, 
     core::upgrade,
     gossipsub::{self, IdentTopic, IdentityTransform, MessageAuthenticity},
     identity,
     mdns,
     noise,
-    swarm::{NetworkBehaviour, SwarmBuilder, SwarmEvent},
+    swarm::{NetworkBehaviour, SwarmEvent},
     tcp,
     yamux,
     Multiaddr,
@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use pqcrypto_mldsa::mldsa44;
-use pqcrypto_traits::sign::{PublicKey as _, DetachedSignature as _, VerificationError};
+use pqcrypto_traits::sign::{PublicKey as _, DetachedSignature as _};
 
 use jsonrpsee::server::{ServerBuilder, RpcModule};
 
