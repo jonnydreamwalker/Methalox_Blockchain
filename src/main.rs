@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::stream::StreamExt;
 
-use libp2p::{SwarmBuilder, 
+use libp2p::{
     core::upgrade,
     gossipsub::{self, IdentTopic, IdentityTransform, MessageAuthenticity},
     identity,
@@ -521,7 +521,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mdns = mdns::tokio::Behaviour::new(mdns::Config::default(), local_peer_id)?;
     let behaviour = MethaloxBehaviour { gossipsub, mdns };
 
-    let mut swarm = SwarmBuilder::with_tokio_executor(transport, behaviour, local_peer_id).build();
+    let mut swarm = libp2p::Swarm::new(transport, behaviour, local_peer_id, libp2p::swarm::Config::with_tokio_executor());
 
     let listen_port = std::env::var("METHALOX_PORT").unwrap_or_else(|_| "4001".to_string());
     swarm.listen_on(format!("/ip4/0.0.0.0/tcp/{}", listen_port).parse()?)?;
