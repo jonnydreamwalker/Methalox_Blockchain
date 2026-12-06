@@ -1,74 +1,77 @@
 # Methalox Blockchain (XSX)
 ### *The World's Most Efficient Private Settlement Layer*
 
-**Dual-Signature Core**: Transactions can be signed with **ML-DSA-44** (NIST FIPS 204, post-quantum) or **secp256k1** (for Ledger and Tangem hardware wallets and air-gapped signers). The node picks the scheme from the public key length: a 33-byte compressed key means secp256k1, and anything else means ML-DSA-44. Leader election uses a SHA-256 stake lottery. Consensus itself uses no classical curves. secp256k1 is an opt-in, per-account choice for hardware compatibility.
+**v9 — post-quantum primary.** Transactions are signed with **ML-DSA-44** (NIST FIPS 204, post-quantum), the primary and default scheme. **secp256k1** is accepted **only for hardware-wallet convenience** (Ledger, Trezor, Tangem). The node picks the scheme from the public key length: a 33-byte compressed key means secp256k1, anything else is ML-DSA-44. Addresses are short: `hex(SHA-256(public_key))`. Leader election is a SHA-256 stake lottery; consensus itself uses no classical curve.
 
-Confidentiality without Complexity: Built for Native Privacy. Blinding factors and commitments are already in the transaction struct—native privacy is coming fast.
+Confidentiality without Complexity: blinding factors and commitments are reserved in the transaction struct for native privacy (not active yet).
 
-Deflationary Rake: The only chain where the Founder’s success actively burns the supply.
+Deflationary Rake: the founder's share of fees is partly burned, so founder success reduces circulating supply.
 
 ![Methalox Logo](https://github.com/user-attachments/assets/f615e50d-d061-45bc-b555-38bc87c3be9b)
-
-Unlike VC-backed chains, Methalox aligns founder success with token scarcity. Every transaction fee collected by the founder permanently reduces the total circulating supply.
 
 Optimized for AI Agents. Our codebase is structured for immediate context-loading by Cursor, Windsurf, and GitHub Copilot.
 
 Engineered for the Wyoming Digital Asset Framework.
 
-Beyond XSX: Native support for Tokenized Treasuries, Private Credit, and Stablecoins.
+Zero Bloat Architecture. Single-file Rust core targeting ~1s block time.
 
-Zero Bloat Architecture. Single-file Rust core targeting ~1s finality.
+## Status
+
+> **The founder constants ship as placeholders.** The node refuses to start until
+> `FOUNDER_MLDSA_PUBLIC_HEX` and `FOUNDER_ADDRESS` in `src/main.rs` are replaced with the owner's
+> ML-DSA-44 public key and its short address. The founder private key is generated offline by the
+> owner with the wallet and never enters this repository. See **[SWITCHOVER.md](SWITCHOVER.md)**.
 
 ## Key Features
 
-- **Consensus**: Hash-based stake lottery for fair block production.
-- **Cryptography**: Dual signatures, ML-DSA-44 (post-quantum) or secp256k1 (hardware wallets), picked by public key length. SHA-256 lottery.
-- **Hardware wallets**: secp256k1 ECDSA over SHA-256(tx) (Tangem, air-gapped signers). The Ledger Ethereum app signs EIP-191 `personal_sign` messages, which this node accepts as a 66-byte signature.
-- **Methalox wallet (Event Horizon Wallet)**: multiple accounts, Tangem-style hot mode, and a cold air-gapped mode (QR / USB / file), with a desktop GUI named **Methalox**.
-- **Block Time**: ~1 second.
-- **Supply Model**: 105 billion XSX cap with dynamic tail emission.
-- **Transaction Fees**: 0.1% fee with 50/50 split and 1% burn on founder XSX rake.
-- **Multi-Asset Native Support**.
-- **P2P Networking**: libp2p gossipsub + mDNS + basic sync.
-- **JSON-RPC** (port 9933, `METHALOX_RPC_PORT`): `submit_tx`, `get_account(address, asset)`.
+- **Signatures (dual, by public key length)**
+  - **ML-DSA-44** over the serialized transaction — primary, default, post-quantum.
+  - **secp256k1** ECDSA over SHA-256(tx) (64/65-byte, **high-S normalised** before verifying) — for air-gapped and Tangem raw-hash signers.
+  - **secp256k1 + EIP-191** (66-byte `0x19 ‖ r ‖ s ‖ v`) — what the Ledger and Trezor Ethereum apps and the Tangem app produce; verified by recovering the signer key.
+- **Short addresses**: `hex(SHA-256(public_key))`; the transaction carries its own `public_key`.
+- **Transaction field order** (fixed, part of the signing format): `from, public_key, to, amount, kind, signature, timestamp, nonce, commitment, blinding_factor, asset`.
+- **Chain id** `methalox-testnet-v9`: gossip protocol id, topic names and the genesis hash are bound to it; sync messages carry the genesis hash; a state file of another chain (e.g. v8) is refused with a `rm` instruction. v8 peers cannot join.
+- **Consensus**: hash-based stake lottery, ~1 second block interval.
+- **Supply**: 105 billion XSX cap, 21 billion pre-allocated to the founder at genesis, dynamic tail emission.
+- **Fees**: 0.1% of the amount; 50% to the block's validator, 50% founder share of which 1% (XSX) is burned.
+- **Multi-asset** balances with per-(address, asset) nonces.
+- **P2P**: libp2p Gossipsub + mDNS + batch sync.
+- **JSON-RPC** (port 9933, `METHALOX_RPC_PORT`): `submit_tx`, `get_balance`, `get_nonce`, `get_block`, `get_stats` (includes `chain_id` and `genesis_hash`).
+- **Methalox wallet (Event Horizon Wallet)**: separate repository `Methalox_Wallet` — multiple accounts, hot and cold air-gapped modes (QR / USB / file), Ledger, Trezor and Tangem, CLI `methalox` and a desktop GUI named **Methalox**.
 
-## Quick Start (Node Operators)
+## Build and test
 
 ```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-source $HOME/.cargo/env
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # Rust >= 1.85
 git clone https://github.com/jonnydreamwalker/Methalox_Blockchain.git
 cd Methalox_Blockchain
-cargo build --release
+cargo build --release      # 0 warnings
+cargo test                 # 29 unit tests
 ```
 
-Run with environment variables for multi-node:
+## Run a node
+
+1. Set the founder constants (once, see [SWITCHOVER.md](SWITCHOVER.md)); `./target/release/methalox_end_game check-founder <PUBKEY_HEX> <ADDRESS>` verifies a pair.
+2. Start:
 
 ```bash
-export METHALOX_NODE_ADDRESS=my_node_01
+export METHALOX_NODE_ADDRESS=<64-hex short address of this validator>   # the founder address for the founder node
 export METHALOX_STATE_FILE=chain_state.bin
 export METHALOX_PORT=4001
 nohup ./target/release/methalox_end_game > methalox.log 2>&1 &
 ```
 
-## Methalox Wallet (Event Horizon Wallet)
+Environment variables: `METHALOX_NODE_ADDRESS`, `METHALOX_STATE_FILE`, `METHALOX_PORT` (4001), `METHALOX_BOOTNODE`, `METHALOX_RPC_PORT` (9933). `METHALOX_DEV_FOUNDER_PUBKEY_HEX` is a **test-only** override (separate `-dev` chain id); never set it on a real node.
 
-**Methalox** is the wallet app (CLI `methalox`, desktop GUI `methalox-gui`). It is set up like a Tangem-style wallet:
+## Known limitations (see the white paper for details)
 
-- **Multiple accounts.** Each account is ML-DSA-44 or secp256k1, kept in an encrypted local keystore (Argon2id + XChaCha20-Poly1305).
-- **Hot mode.** Build, sign and submit to the node RPC in one step.
-- **Cold (air-gapped) mode.** Keys never touch the internet:
-  1. The online machine exports an **unsigned transaction** as a file or multi-part QR (`create-unsigned`).
-  2. The offline machine checks and **signs** it (`sign-offline`).
-  3. The **signed transaction** comes back over QR / USB / file, gets verified with the node's own rules (`import-signed`), and is **broadcast**.
-- **Hardware.** Ledger and Trezor over USB (Ledger through the Ethereum app, Trezor through Ethereum message signing; `m/44'/60'/0'/0/i`, paired as watch-only accounts, both signing the EIP-191 form this node accepts). Tangem cards act as air-gapped signers through a phone, signing the raw SHA-256 transaction hash. Bluetooth Ledger isn't supported on desktop.
-
-The wallet project lives next to the node in `Methalox_Wallet/`. See its README for commands.
-
-See **DEPLOYMENT_GUIDE.md** for full instructions and **WHITE_PAPER.md** for the technical overview.
+- The chain id is not part of the transaction signing message (cross-chain replay is possible between chains where a sender has the same nonce). Pending decision.
+- Blocks are not signed yet; a block's validator is an address, not a verified key.
+- Ledger, Trezor and Tangem are tested against simulated devices only.
 
 ## Documentation
 
+- [Switchover guide (new founder, new chain)](SWITCHOVER.md)
 - [White Paper](WHITE_PAPER.md)
 - [Deployment Guide](DEPLOYMENT_GUIDE.md)
 - [Legal Disclaimer](LEGAL_DISCLAIMER.md)

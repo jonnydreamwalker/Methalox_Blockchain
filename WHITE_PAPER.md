@@ -1,109 +1,129 @@
 # MethaloxChain Technical White Paper
 
-## Version 1.2 (Dual-Signature + Methalox Wallet Update)
+## Version 2.0 (v9: post-quantum primary, hardware-wallet signatures, chain id, new founder)
 **Date**: December 6, 2026  
 **Author**: Jonny Dreamwalker  
 
 ## Abstract
 
-MethaloxChain is a high-performance Layer 1 blockchain protocol designed for efficiency, security, and long-term economic sustainability. The native cryptocurrency, XSX, serves as the primary unit of account, medium of exchange, and staking asset within the network. The core node implementation features a hash-based stake lottery for leader selection (replacing classical VRF), configurable block intervals targeting approximately one second, a fixed supply cap of 105 billion XSX coins, controlled dynamic tail emission, differential transaction fee structures with targeted burn, and native multi-asset support. Transactions use dual signatures: ML-DSA-44 (NIST post-quantum) or secp256k1 for hardware-wallet and air-gap compatibility. The node picks the scheme from the public key length. The reference wallet, Methalox (Event Horizon Wallet), supports multiple accounts in hot and cold air-gapped modes. The system employs libp2p for peer-to-peer networking and provides a public JSON-RPC interface for transaction submission. State persistence is achieved through bincode serialization.
+MethaloxChain is a Layer 1 blockchain protocol with a single-file Rust node. The native coin, XSX, is the unit of account, the fee asset and the staking asset. The node uses a hash-based stake lottery for leader selection, targets a block roughly every second, has a fixed supply cap of 105 billion XSX with a dynamic tail emission, a 0.1% transaction fee with a founder share and a burn, and native multi-asset balances.
 
-This document describes the current implementation: post-quantum by default, with opt-in secp256k1 for hardware wallets.
+Version 9 settles the signature model. **ML-DSA-44 (NIST FIPS 204, post-quantum) is the primary scheme.** secp256k1 ECDSA is accepted **only for hardware-wallet convenience** (Ledger, Trezor, Tangem). The node picks the scheme from the length of the sender public key. Addresses are short: the hex SHA-256 of the public key. Every network is bound to a chain id and a genesis hash, so a v8 node, v8 state or a v8 peer cannot join a v9 chain. The reference wallet is Methalox (Event Horizon Wallet).
 
-## Introduction
-
-MethaloxChain is an independent blockchain protocol developed as a research and technological demonstration project. The node software is written in Rust for performance and safety. The protocol prioritizes fast finality, fair leader selection, and a balanced emission schedule to support sustained network participation. It uses post-quantum ML-DSA-44 signatures by default, accepts secp256k1 signatures so Ledger and Tangem hardware wallets work, and runs a SHA-256 based stake lottery for leader election.
-
-XSX is the native coin of MethaloxChain, used for transaction fees, staking to secure the network, and as the reference asset for economic mechanisms.
+This document describes what the v9 node implements. Open items are listed explicitly in the last section.
 
 ## System Architecture
 
-The node is a single binary (`methalox_end_game`) that handles all core functions:
+The node is one binary (`methalox_end_game`, source in `src/main.rs`):
 
-- Block production and validation
-- Transaction mempool management
-- State maintenance (balances in XSX and other assets, stake in XSX)
-- Peer-to-peer block and transaction propagation via libp2p Gossipsub + mDNS
-- Public JSON-RPC server on port 9933 (configurable with `METHALOX_RPC_PORT`) for transaction submission and account queries
-- Persistent state storage via bincode serialization to `chain_state.bin` (configurable)
+- block production and validation
+- transaction pool (de-duplicated by sender, asset and nonce)
+- state: balances per address and asset with a per-(address, asset) nonce, stake, validators
+- peer-to-peer propagation: libp2p TCP + Noise + Yamux, Gossipsub, mDNS discovery
+- JSON-RPC on port 9933 (`METHALOX_RPC_PORT`)
+- bincode state file (`chain_state.bin`, `METHALOX_STATE_FILE`), written atomically (temporary file, fsync, rename)
 
-## Consensus Mechanism
+## Consensus
 
-MethaloxChain employs a hash-based Proof-of-Stake lottery:
-
-- Stake-weighted random leader selection using SHA-256 over previous block hash + validator address.
-- Leaders produce blocks containing validated transactions from the mempool.
-- Incoming blocks are validated for chain continuity, hash integrity, and lottery winner correctness before application.
-- Block interval is configurable; the reference implementation targets approximately one second.
+A hash-based stake lottery: a validator with stake `s` of total stake `S` may produce the block after `prev_hash` when `SHA-256("METHALOX_POS_V1" || prev_hash || validator)` read as a 128-bit number is below a threshold proportional to `s / S`. Leaders include valid pool transactions (at most one per sender and asset per block). Incoming blocks must continue the chain (`index`, `prev_hash`), have a correct hash, come from a registered, eligible validator, contain only valid transactions, and carry fees equal to the fees recomputed from the transactions. Consensus itself uses no classical elliptic curve.
 
 ## Cryptography
 
-### Dual-signature transactions
+### Signatures: dual by public-key length
 
-| Scheme | Public key | Signature | Signed message | Purpose |
+| Public key | Scheme | Signature | What is signed | Used by |
 |---|---|---|---|---|
-| ML-DSA-44 (NIST FIPS 204) | 1312 bytes | 2420-byte detached | serialized transaction | Post-quantum default |
-| secp256k1 ECDSA | 33 bytes (compressed) | 64-byte r‖s (65 accepted) | SHA-256(serialized transaction) | Tangem, air-gapped signers, software |
-| secp256k1 + EIP-191 (Ledger) | 33 bytes (compressed) | 66 bytes: 0x19 ‖ r ‖ s ‖ v | keccak256("\x19Ethereum Signed Message:\n32" ‖ SHA-256(serialized transaction)) | Ledger Ethereum app |
+| any length except 33 (1312 bytes) | **ML-DSA-44** (primary) | 2420-byte detached signature | the serialized transaction | default accounts, the founder |
+| 33 bytes (compressed) | secp256k1 ECDSA | 64 bytes `r‖s` (65 accepted, last byte ignored); **high-S is normalised before verifying** | SHA-256(serialized transaction) | air-gapped signers, Tangem raw hash |
+| 33 bytes (compressed) | secp256k1 + EIP-191 | 66 bytes: `0x19 ‖ r ‖ s ‖ v` | keccak256("\x19Ethereum Signed Message:\n32" ‖ SHA-256(serialized transaction)) | Ledger and Trezor Ethereum apps, the Tangem app over WalletConnect |
 
-- **Picking the scheme by key length**: the node decodes the sender public key. Exactly 33 bytes means a compressed secp256k1 key. Anything else is parsed as an ML-DSA-44 key and rejected if it isn't valid.
-- **Serialized transaction**: the bincode encoding of the transaction with the `signature` field empty. The wallet signs exactly these bytes.
-- **Addresses**: in this release, an address is the hex encoding of the sender public key. The v8 node line moves to short addresses, hex(SHA-256(public key)), and the transaction carries the full key in its own `public_key` field. The Methalox wallet targets the v8 format.
-- **Robustness**: malformed keys, malformed signatures, unknown lengths and overflowing amounts are rejected with an error and never panic (covered by unit tests).
-- **Ledger**: the Ledger Ethereum app cannot sign a raw SHA-256 digest, so Ledger accounts use the EIP-191 form above. The long-term plan is a dedicated Methalox Ledger app that shows XSX transaction fields and signs SHA-256(tx) directly.
-- **Leader election**: SHA-256 hash lottery (a quantum-resistant hash function).
-- **Security trade-off**: secp256k1 accounts are not quantum-resistant. They exist so today's hardware wallets work. Holders who want long-term post-quantum security should keep funds in ML-DSA-44 accounts.
+- **Serialized transaction** = bincode of the transaction with the `signature` field emptied. It covers every field, including `public_key`.
+- **EIP-191 verification** recovers the signer key from `(r, s, v)` and requires it to equal the sender's public key. `v` must be 0/1 or 27/28 and of the right parity, so `v` is not malleable; high-S signatures (with the flipped `v`) are accepted as well.
+- **Why EIP-191**: the Ledger and Trezor Ethereum apps cannot sign a caller-chosen raw digest, only a personal message. The wallet therefore has the device sign the 32-byte SHA-256 of the transaction as a personal message. A dedicated Methalox device app that signs the digest directly is a possible future step.
+- **secp256k1 is not quantum-resistant.** It exists so that today's hardware wallets work. Funds that must stay safe against a future quantum adversary belong in ML-DSA-44 accounts. The wallet marks secp256k1 as advanced and hardware-only. **The founder must be an ML-DSA-44 key.**
+- Malformed keys, signatures, lengths and overflowing amounts are rejected with an error and never panic (unit tests).
 
-## Methalox Wallet (Event Horizon Wallet)
+### Addresses
 
-The reference wallet product is the **Event Horizon Wallet**. Its app and desktop GUI are named **Methalox**.
+`address = hex(SHA-256(public_key))`, 64 lowercase hex characters, for both schemes. The transaction carries its full `public_key`; the node checks that its hash equals `from` and then verifies the signature with that key.
 
-- **Multiple accounts**: any number of ML-DSA-44 and secp256k1 accounts in one encrypted keystore (Argon2id key derivation, XChaCha20-Poly1305 per secret), plus watch-only, Ledger and Tangem accounts.
-- **Hot mode (Tangem-style everyday wallet)**: build, sign and submit to the node RPC in one step.
-- **Cold, air-gapped mode**: the signing key lives on a machine or device that never connects to the internet.
-  1. The online machine creates an **unsigned transaction** and exports it as a file (USB) or as multi-part QR codes.
-  2. The offline machine shows a summary and signs it.
-  3. The **signed transaction** goes back to the online machine by QR / USB / file, is checked with the same verification logic the node uses, and is **broadcast**.
-- **Trezor**: USB through Ethereum message signing on the same BIP-44 paths. Trezor firmware also wraps messages (EIP-191), so Trezor accounts use the same 66-byte EIP-191 signature form as Ledger.
-- **Ledger**: USB-HID through the Ethereum app on BIP-44 paths m/44'/60'/0'/0/i (XSX has no registered SLIP-44 coin type). Accounts are paired as watch-only and signed on demand. Bluetooth isn't supported on desktop.
-- **Tangem**: cards are reached through NFC on a phone. A desktop exports the 32-byte transaction hash, the card signs it with a Tangem SDK companion app, and the 64-byte signature is imported back and verified. This uses the plain secp256k1 path.
+### Transaction format and field order
+
+Field order is part of the wire and signing format (bincode) and is fixed:
+
+`from, public_key, to, amount, kind, signature, timestamp, nonce, commitment, blinding_factor, asset`
+
+`kind` is `Transfer` or `Stake { amount, vrf_pubkey }`. `commitment` and `blinding_factor` are reserved fields for confidential transactions; they are carried and signed but have no effect yet.
+
+### Replay protection and malleability
+
+- A transaction is valid only with `nonce = last_nonce(from, asset) + 1`; the nonce advances when a block commits it. A transaction therefore executes at most once.
+- A transaction is identified by **(from, asset, nonce)**, never by its bytes or signature. secp256k1 signatures are malleable (high-S/low-S twins, EIP-191 `v` forms), so the pool keeps one entry per key and prunes entries that a committed block made stale. A signature twin of an executed transaction fails with "Invalid nonce".
+- The chain id is **not** part of the signing message (see open items).
+
+## Chain id, genesis and network isolation
+
+`CHAIN_ID = "methalox-testnet-v9"`. It separates a v9 chain from every other chain at four levels:
+
+1. **Gossip protocol id** `/<chain id>/1.1.0` (v8 speaks `/meshsub/1.1.0`): peers of another chain cannot negotiate gossip.
+2. **Topic names** `<chain id>/blocks`, `/txs`, `/sync`.
+3. **Genesis block**: its `prev_hash` is the chain id, so the genesis hash commits to the chain id and, through its validator, to the founder address. Sync messages carry the sender's genesis hash and are ignored when it differs.
+4. **Saved state**: a state file whose genesis differs from the node's (for example any v8 `chain_state.bin`) is **refused**: the node exits with an instruction to remove the file and never overwrites it.
+
+A block can only be accepted when it extends the node's own tip, so it must descend from the node's genesis. Code cannot prevent someone from running an old binary with old state as a separate chain; it makes the new network ignore it.
+
+## Founder
+
+Genesis allocates 21,000,000,000 XSX and a stake of 10,000,000 to the founder address, which is also the only genesis validator. The founder is defined by two constants, `FOUNDER_MLDSA_PUBLIC_HEX` (an ML-DSA-44 public key) and `FOUNDER_ADDRESS` (its SHA-256). They ship as **placeholders**: the node refuses to start until they are replaced with a valid pair (1312-byte key, address = SHA-256 of the key), and it always refuses the retired v8 founder. The founder private key is generated offline by the owner with the wallet and never enters the repository or the node. `SWITCHOVER.md` has the exact procedure. A test-only environment variable can supply a throwaway founder on a separate `-dev` chain id.
 
 ## Tokenomics
 
-XSX is the native cryptocurrency of MethaloxChain, with a maximum supply cap of 105,000,000,000 coins.
+- **Cap**: 105,000,000,000 XSX. **Genesis**: 21,000,000,000 XSX to the founder.
+- **Transaction fee**: 0.1% of the amount (10 basis points), in the transferred asset; stake transactions pay none. The fee is debited from the sender on top of the amount.
+  - 50% goes to the block's validator.
+  - 50% is the founder's share; for XSX, 1% of that share is permanently burned (it reduces circulating supply).
+- **Tail emission** per block: `50 + shortfall / 10,000,000` XSX, where `shortfall = cap - circulating`, never more than the shortfall, distributed pro rata to stakers.
 
-- **Initial Allocation**: 21,000,000,000 XSX coins pre-mined to the founder address at genesis.
-- **Transaction Fees**: 0.1% of transferred amount, denominated in the respective asset.
-  - 50% awarded to the block-producing validator.
-  - 50% allocated to founder rake, of which 1% of the XSX portion is permanently burned (deflationary mechanism).
-- **Tail Emission**:
-  - Base reward: 50 XSX coins per block.
-  - Dynamic component: Additional XSX minted scaled to supply shortfall from cap (one XSX minted for every 10,000,000 below cap).
-  - Total reward distributed pro-rata to all stakers based on their XSX stake proportion.
+## Networking and RPC
 
-## Networking and RPC Interface
+- **P2P**: libp2p over TCP with Noise and Yamux, Gossipsub (chain-id namespaced), mDNS discovery, sync messages for catching up in batches of 50 blocks.
+- **JSON-RPC** (default `0.0.0.0:9933`, `METHALOX_RPC_PORT`; firewall it if the node is public):
+  - `submit_tx(bytes)`: a bincode transaction; validated, pooled and gossiped. Rejects duplicates (same sender, asset and nonce).
+  - `get_balance(address, asset)` → balance (0 if unknown)
+  - `get_nonce(address, asset)` → last used nonce (the next transaction uses +1)
+  - `get_block(index)` → block or null
+  - `get_stats()` → `height`, `circulating`, `validators`, `total_stake`, `chain_id`, `genesis_hash`
 
-- **P2P Layer**: libp2p with TCP transport, Noise authentication, Yamux multiplexing, Gossipsub (topics: methalox-blocks, methalox-txs, methalox-sync), and mDNS for local discovery.
-- **RPC**: JSON-RPC server bound to 0.0.0.0:9933 (configurable with `METHALOX_RPC_PORT`). It supports `submit_tx` for bincode-serialized transactions, which are gossiped to the network, and `get_account(address, asset)`, which returns balance, nonce and next nonce for wallets. The server handle is kept alive for the life of the node.
+## Persistence
 
-## Persistence and State Management
+State is serialized with bincode and saved on graceful shutdown, every tenth produced block and after every accepted incoming block. A state file from another chain is refused (see above).
 
-Full chain state is serialized using bincode and saved to the configured state file (default `chain_state.bin`) on graceful shutdown and periodically. On startup, the node attempts to load this file.
+## Methalox Wallet (Event Horizon Wallet)
 
-## Deployment and Operation
+The reference wallet lives in its own repository (`Methalox_Wallet`): CLI `methalox` and desktop GUI `methalox-gui`, both named **Methalox**.
 
-See DEPLOYMENT_GUIDE.md for full instructions.
+- **Accounts**: many accounts in one encrypted keystore (Argon2id, XChaCha20-Poly1305): hot, cold, watch-only, Ledger, Trezor and Tangem. ML-DSA-44 is the default.
+- **Hot mode**: build, sign and submit in one step.
+- **Cold (air-gapped) mode**: an online machine exports an unsigned transaction (file or multi-part QR), the offline machine signs it, and the signed file is verified with the node's rules and broadcast.
+- **Ledger / Trezor**: USB, BIP-44 paths `m/44'/60'/0'/0/i`, EIP-191 signatures (tested against simulated devices; real-device testing is open).
+- **Tangem Ring / Wallet 2.0**: the official Tangem app signs over WalletConnect v2 through a local bridge page; the wallet recovers the key from a challenge signature to pair, and stores the EIP-191 form (tested against a fake Tangem app; a real Ring is open).
+- **Founder tooling**: `methalox account export-founder` prints only the two public founder constants.
 
-Environment variables:
-- METHALOX_NODE_ADDRESS
-- METHALOX_STATE_FILE
-- METHALOX_PORT
-- METHALOX_BOOTNODE
-- METHALOX_RPC_PORT (default 9933)
+## Deployment
+
+See `DEPLOYMENT_GUIDE.md` (running a node) and `SWITCHOVER.md` (creating the founder key and moving to v9). Environment variables: `METHALOX_NODE_ADDRESS`, `METHALOX_STATE_FILE`, `METHALOX_PORT` (default 4001), `METHALOX_BOOTNODE`, `METHALOX_RPC_PORT` (default 9933). `METHALOX_DEV_FOUNDER_PUBKEY_HEX` is a test-only override.
+
+## Open items and known limitations
+
+- **Chain id is not in the signing message**: a transaction signed for one chain could be replayed on another chain where the same sender has the same nonce. Fixing it changes the signing format and needs a matching wallet change; this is a pending decision.
+- **Blocks are not signed.** A block's validator is an address inside the block, so any node started with a validator's address can produce blocks for it. Real security needs validator public keys on chain and block signatures.
+- ML-DSA public keys are only checked for length; the address hash is the guard.
+- No real-hardware test yet for Ledger, Trezor or a Tangem Ring.
+- Privacy (`commitment`, `blinding_factor`) is reserved, not implemented.
 
 ## Conclusion
 
-MethaloxChain provides a complete, efficient blockchain node implementation that is post-quantum by default and works with hardware wallets through dual signatures, with modern consensus, balanced tokenomics centered on the XSX native coin, and robust persistence. The protocol is designed for ongoing development and community contribution.
+MethaloxChain v9 is post-quantum by default, accepts hardware-wallet signatures through a narrowly specified secp256k1 path, binds every network to a chain id and genesis, and ships without a founder key until its owner creates one. The protocol is under active development.
 
 ## IMPORTANT LEGAL DISCLAIMER – READ CAREFULLY
 
