@@ -1,20 +1,21 @@
 # Methalox Blockchain (XSX)
 
-Experimental Layer 1 research node (v6).
+Experimental Layer 1 research node with dual-signature support and companion Methalox wallet.
 
-**Current status**: Compiles and produces blocks locally. ML-DSA-44 transaction signatures, SHA-256 stake-weighted reward eligibility, 105B cap, fee/burn mechanics, multi-asset balances, libp2p networking.
+**Current status**: Compiles and produces blocks locally. Dual signatures (ML-DSA-44 quantum + secp256k1 ECDSA for hardware/air-gap), SHA-256 stake-weighted reward eligibility, 105B cap, fee/burn mechanics, multi-asset balances, libp2p networking.
 
 Not production software. No real value.
 
-## Key Points (v6)
+## Key Points
 
-- Signatures: ML-DSA-44
+- Signatures: Dual — ML-DSA-44 (quantum-resistant) + secp256k1 (Ledger/Tangem/air-gap compatible). Detected by public key length.
 - Eligibility: SHA-256 stake-weighted (higher stake → higher chance)
 - Block time: ~1 s
 - Supply: 105 billion XSX cap + controlled tail emission
 - Fees: 0.1% with 50/50 split; 1% integer burn on founder XSX rake (reduces circulating supply)
 - Networking: libp2p gossipsub + mDNS + basic sync
 - Persistence: bincode state file
+- Wallet: Methalox GUI — multi-account, hot mode + cold air-gapped signing (QR/file transfer)
 
 ## Quick Start
 
