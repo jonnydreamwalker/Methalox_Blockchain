@@ -1,123 +1,84 @@
 # Switchover to MethaloxChain v9 (new founder, new chain)
 
 v9 is a **new chain**: new chain id (`methalox-testnet-v9`), new genesis, new founder. v8 state, v8 peers
-and the v8 founder key are not carried over. The founder private key is created **only on the owner's
+and the v8 founder key are not carried over. The founder private key was created **only on the owner's
 Mac**, never on a server, never in a repository. This guide moves nothing secret anywhere: the node
-only ever receives the founder's *public* key and *address*.
+only ever holds the founder's *public* key and *address*.
 
-Conventions: `$NODE` = the node source tree (this repo), `$WALLET` = the Methalox wallet source tree.
-Commands marked **[Mac]** run on the owner's Mac, **[node]** on the machine that runs the node.
+**Live founder address (already set in `src/main.rs`):** `13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93`
+
+The founder public constants are in the source. What remains is the operational switchover on the
+machine that currently runs the old node: copy or pull this branch locally, build, stop the old
+node, back up and remove the old state, start v9, and verify. There is no git push involved; you
+can copy the folder or fetch the `methalox-v9` branch from a local clone.
+
+Conventions: `$NODE` = the node source tree (this repo). Commands marked **[node]** run on the
+machine that currently runs the old node. Commands marked **[Mac]** are the already-completed
+founder-key steps, kept here as a record.
 
 ---
 
-## 0. Before you start
+## Operational checklist (the machine that runs the old node)
+
+### 0. Before you start
 
 * Keep the v8 binary and the current `chain_state.bin` (see Rollback). Nothing below deletes them
   before you have copies.
-* You need Rust >= 1.85 (`rustc --version`). On macOS: `xcode-select --install` (C compiler for the
-  post-quantum crypto) and `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`.
-* Founder identity = ML-DSA-44 (post-quantum). secp256k1 is hardware-wallet-only and **cannot** be the
-  founder: the node rejects it.
-
-## 1. [Mac] Build the wallet
-
-Get the wallet source onto the Mac (clone it after it is published, or copy the folder / a
-`git bundle`). Then:
+* You need Rust >= 1.85 (`rustc --version`).
+* Confirm the source has the live founder constants (address `13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93`). Recheck if you want:
 
 ```bash
-cd Methalox_Wallet
-cargo build --release          # CLI only: no USB, no GUI, no extra system libraries
-./target/release/methalox --version
+cd $NODE
+./target/release/methalox_end_game check-founder "<FOUNDER_MLDSA_PUBLIC_HEX>" "13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93"
+# OK: founder address 13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93 = hex(SHA-256(ML-DSA-44 public key, 1312 bytes))
 ```
 
-(The CLI build only needs a C compiler. It is tested on Linux with rustc 1.85.1; it has not been built
-on macOS by the authors, so read any build error carefully and do not skip a failing `cargo test`.)
+A wrong length, wrong address, a placeholder, or the retired v8 founder is refused. The node also
+refuses to start if those constants are ever reverted to placeholders.
 
-Optional sanity check on the Mac: `cargo test` (expect all tests to pass).
+### 1. Get the v9 source onto the machine (no push required)
 
-## 2. [Mac] Generate the founder key in an encrypted keystore
+Either copy the `Warroom Blockchain` folder (branch `methalox-v9`) onto the machine, or in an
+existing clone of this repo:
 
 ```bash
-export METHALOX_KEYSTORE="$HOME/methalox-founder-keystore.json"
-# Do NOT set METHALOX_WALLET_PASSPHRASE: it would end up in your shell history. Let the CLI prompt.
-./target/release/methalox init                                   # asks for a passphrase twice
-./target/release/methalox account new --name founder --scheme mldsa44
-./target/release/methalox account show founder                    # scheme ML-DSA-44, 1312-byte public key
+git fetch <your-local-or-already-copied-remote>   # only if you already have one; do not need a push
+git checkout methalox-v9
 ```
 
-The keystore is Argon2id + XChaCha20-Poly1305 encrypted. Use a long random passphrase (a password
-manager, or 6+ random words). The passphrase and the keystore file together are the founder key.
-
-## 3. [Mac] Export only the public part
-
-```bash
-./target/release/methalox account export-founder founder
-```
-
-It prints exactly two lines and needs no passphrase (public data only):
-
-```
-const FOUNDER_ADDRESS: &str = "<64 hex chars>";
-const FOUNDER_MLDSA_PUBLIC_HEX: &str = "<2624 hex chars>";
-```
-
-These two lines are the only thing that leaves the Mac. Never send the keystore file or the
-passphrase to anyone (including support chats and assistants).
-
-## 4. Verify the pair (anywhere)
-
-Either with the node binary (authoritative, uses the node's own rules):
-
-```bash
-cd $NODE && cargo build --release
-./target/release/methalox_end_game check-founder "<FOUNDER_MLDSA_PUBLIC_HEX>" "<FOUNDER_ADDRESS>"
-# OK: founder address ... = hex(SHA-256(ML-DSA-44 public key, 1312 bytes))
-```
-
-or with plain Python (independent of the node code):
-
-```bash
-python3 -c 'import sys,hashlib;p,a=sys.argv[1:];b=bytes.fromhex(p);print("OK" if len(b)==1312 and hashlib.sha256(b).hexdigest()==a else "MISMATCH")' "<PUBLIC_HEX>" "<ADDRESS>"
-```
-
-Both must say OK. A wrong length, wrong address, a placeholder, or the retired v8 founder is refused.
-
-## 5. [node] Paste the constants and rebuild
-
-In `$NODE/src/main.rs`, in the `FOUNDER CONSTANTS` block, replace the **two** placeholder lines with the
-two lines from step 3 (same names, same order). Nothing else changes. If your tree keeps a mirror copy
-`methalox_v9.rs` (the `Methalox_v9` working folder does), refresh it: `cp src/main.rs methalox_v9.rs`.
+### 2. Build
 
 ```bash
 cd $NODE
 cargo build --release
-cargo test                     # all tests pass; tests use their own throwaway founder
-git diff                       # exactly two changed lines
+cargo test                     # 29 unit tests; they use their own in-memory throwaway founder
 ```
 
-## 6. [node] Stop the old node and wipe the old state
+### 3. Stop the old node and wipe the old state
 
 ```bash
-# stop the old node cleanly (Ctrl-C saves its state), or:  kill <PID>   (use the PID of YOUR node)
+# Stop the old node cleanly (Ctrl-C saves its state), or kill the PID of YOUR node only.
 mkdir -p ~/methalox-backup
 cp chain_state.bin ~/methalox-backup/chain_state.v8.bin     # keep a copy for rollback
-rm chain_state.bin                                           # and the file METHALOX_STATE_FILE points to, if set
+# If METHALOX_STATE_FILE is set, copy and remove THAT path too.
+rm chain_state.bin
+# and, if set:  rm "$METHALOX_STATE_FILE"
 ```
 
-Do not skip the `rm`: v9 refuses to start on a state file from another chain (step 8), so the old
+Do not skip the `rm`: v9 refuses to start on a state file from another chain (step 5), so the old
 file would simply block the start.
 
-## 7. [node] Start v9
+### 4. Start v9
 
 ```bash
-METHALOX_NODE_ADDRESS=<FOUNDER_ADDRESS> ./target/release/methalox_end_game
+METHALOX_NODE_ADDRESS=13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93 ./target/release/methalox_end_game
 ```
 
 Expected first lines:
 
 ```
 MethaloxChain node v9 | chain id: methalox-testnet-v9
-Founder address verified: <FOUNDER_ADDRESS> (SHA-256 of ML-DSA-44 key)
+Founder address verified: 13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93 (SHA-256 of ML-DSA-44 key)
 No saved state found — starting fresh genesis
 Genesis hash: <64 hex>
 JSON-RPC server listening on 0.0.0.0:9933
@@ -126,7 +87,7 @@ JSON-RPC server listening on 0.0.0.0:9933
 Never set `METHALOX_DEV_FOUNDER_PUBKEY_HEX` on a real node: it is a test-only override that moves the
 node to the separate chain id `methalox-testnet-v9-dev` and prints a warning.
 
-## 8. Verify
+### 5. Verify
 
 ```bash
 curl -s -X POST -H 'content-type: application/json' \
@@ -134,7 +95,7 @@ curl -s -X POST -H 'content-type: application/json' \
 # "chain_id":"methalox-testnet-v9", "genesis_hash":"<same as the log>", "validators":1, "total_stake":10000000
 
 curl -s -X POST -H 'content-type: application/json' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"get_balance","params":["<FOUNDER_ADDRESS>","XSX"]}' http://127.0.0.1:9933
+  -d '{"jsonrpc":"2.0","id":1,"method":"get_balance","params":["13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93","XSX"]}' http://127.0.0.1:9933
 # >= 21000000000 (genesis allocation + block rewards; fees add to it)
 
 curl -s -X POST -H 'content-type: application/json' \
@@ -152,23 +113,25 @@ METHALOX_STATE_FILE=~/methalox-backup/chain_state.v8.bin ./target/release/methal
 Old peers are refused: v8 nodes gossip on `/meshsub/1.1.0` and topics `methalox-*`; v9 speaks
 `/methalox-testnet-v9/1.1.0` and topics `methalox-testnet-v9/*`, and every sync message carries the
 genesis hash. A v8 node that connects over TCP exchanges no blocks or transactions with v9. (TCP and
-mDNS discovery still connect; nothing is accepted.) Check that a v8 peer cannot inject blocks: the v9
-log never shows `Accepted incoming block` for it.
+mDNS discovery still connect; nothing is accepted.) The v9 log never shows `Accepted incoming block`
+for a v8 peer.
 
-## 9. Back up the founder keystore (offline)
+### 6. Back up the founder keystore (offline)
 
-* Copy `~/methalox-founder-keystore.json` to **two** offline media (encrypted USB drives) kept in
+This was done when the key was created. Recheck:
+
+* The encrypted keystore (`methalox-founder-keystore.json`) is on **two** offline media, kept in
   different places. The file is encrypted, but treat it as a secret.
-* Store the passphrase separately (password manager + a paper copy in a safe). Never next to the file.
-* Prove the backup works: on the Mac, `METHALOX_KEYSTORE=<backup copy> ./target/release/methalox account export-founder founder`
-  must print the same two lines.
+* The passphrase is stored separately (password manager + a paper copy in a safe), never next to the file.
+* Prove the backup works, on the Mac: `METHALOX_KEYSTORE=<backup copy> ./target/release/methalox account export-founder founder`
+  must print the same two constant lines (address `13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93`).
 * Losing the keystore or the passphrase means the founder allocation can never be spent. There is no
   recovery. A founder transaction is signed by `methalox send --from founder ...` on the Mac (or on an
   offline machine via `create-unsigned` / `sign-offline` / `broadcast`, see the wallet README).
 * Preferred operation: keep the founder key offline (cold flow) and move working funds to other
   accounts (hot ML-DSA or hardware) with small amounts first.
 
-## 10. Hardware wallets and Tangem
+### 7. Hardware wallets and Tangem
 
 Ledger, Trezor and Tangem accounts use secp256k1 and sign an EIP-191 `personal_sign` of the SHA-256
 of the transaction; v9 verifies that form (by recovering the signer key) and also plain ECDSA with
@@ -181,7 +144,7 @@ address), then spend from it.
 * Ledger / Trezor: see the wallet README (`methalox ledger pair`, `methalox trezor pair`,
   `sign-offline --hardware ledger|trezor`). Only tested against simulated devices so far.
 
-## 11. Rollback
+### 8. Rollback
 
 Rollback returns you to the old v8 chain; everything done on v9 (balances, transactions) stays on the
 v9 chain only.
@@ -193,9 +156,65 @@ cp ~/methalox-backup/chain_state.v8.bin chain_state.bin          # or the path M
 # start the v8 binary you kept (Methalox_v8/target/release/methalox_end_game) with its usual env
 ```
 
-To undo the source change: `git checkout -- src/main.rs` (discard the pasted constants) or switch back
-to the branch you were on. The v8 founder key is retired by v9, so rolling back means running the old
-chain with the old key. Decide that deliberately.
+To undo a source change: `git checkout -- src/main.rs` or switch back to the branch you were on.
+The v8 founder key is retired by v9, so rolling back means running the old chain with the old key.
+Decide that deliberately.
+
+---
+
+## Already completed: founder key on the Mac
+
+The owner generated the founder ML-DSA-44 keypair offline, stored the private key on an external
+drive, and supplied only the public key and short address. Those two constants are now in
+`src/main.rs`. The steps below are the record of how that was done, in case it ever has to be
+repeated (for example after a key rotation). Do **not** generate a new founder key unless you
+intentionally want a new chain.
+
+### [Mac] Build the wallet
+
+```bash
+cd Methalox_Wallet
+cargo build --release          # CLI only: no USB, no GUI, no extra system libraries
+./target/release/methalox --version
+```
+
+(The CLI build only needs a C compiler. It is tested on Linux with rustc 1.85.1; it has not been built
+on macOS by the authors, so read any build error carefully and do not skip a failing `cargo test`.)
+
+### [Mac] Generate the founder key in an encrypted keystore
+
+```bash
+export METHALOX_KEYSTORE="$HOME/methalox-founder-keystore.json"
+# Do NOT set METHALOX_WALLET_PASSPHRASE: it would end up in your shell history. Let the CLI prompt.
+./target/release/methalox init                                   # asks for a passphrase twice
+./target/release/methalox account new --name founder --scheme mldsa44
+./target/release/methalox account show founder                    # scheme ML-DSA-44, 1312-byte public key
+```
+
+The keystore is Argon2id + XChaCha20-Poly1305 encrypted. Use a long random passphrase (a password
+manager, or 6+ random words). The passphrase and the keystore file together are the founder key.
+
+### [Mac] Export only the public part
+
+```bash
+./target/release/methalox account export-founder founder
+```
+
+It prints exactly two lines and needs no passphrase (public data only):
+
+```
+const FOUNDER_ADDRESS: &str = "13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93";
+const FOUNDER_MLDSA_PUBLIC_HEX: &str = "<2624 hex chars>";
+```
+
+These two lines are the only thing that leaves the Mac. Never send the keystore file or the
+passphrase to anyone (including support chats and assistants).
+
+If the constants ever had to be pasted again: put them in the `FOUNDER CONSTANTS` block of
+`$NODE/src/main.rs` (same names, same order). If your tree keeps a mirror copy `methalox_v9.rs`,
+refresh it with `cp src/main.rs methalox_v9.rs`. Then `cargo build --release && cargo test`.
+
+---
 
 ## Open items (known, documented, not changed here)
 

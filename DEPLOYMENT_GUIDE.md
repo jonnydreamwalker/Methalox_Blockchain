@@ -40,15 +40,17 @@ This flexibility supports broad accessibility and decentralization of the Methal
 
 ## Before the first start (v9)
 
-v9 ships with **placeholder founder constants** and refuses to start until they are set. Create the
-founder key on your own machine with the Methalox wallet and paste the two public constants into
-`src/main.rs`. Follow **SWITCHOVER.md** step by step (it also covers wiping a v8 `chain_state.bin`,
-verification, backups and rollback). Then:
+The live founder constants are already set (address `13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93`). The founder private key stays
+offline with the owner. Follow **SWITCHOVER.md** to stop the old node, back up and remove a v8
+`chain_state.bin`, start v9, verify and roll back if needed. Recheck a public pair if you need to:
 
 ```bash
 cargo build --release
 ./target/release/methalox_end_game check-founder "<PUBLIC_KEY_HEX>" "<ADDRESS>"   # must print OK
 ```
+
+The node still refuses to start if the constants are reverted to placeholders, if the key is invalid,
+or if the retired v8 founder is used.
 
 ## Network ports
 

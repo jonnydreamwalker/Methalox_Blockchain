@@ -17,10 +17,11 @@ Zero Bloat Architecture. Single-file Rust core targeting ~1s block time.
 
 ## Status
 
-> **The founder constants ship as placeholders.** The node refuses to start until
-> `FOUNDER_MLDSA_PUBLIC_HEX` and `FOUNDER_ADDRESS` in `src/main.rs` are replaced with the owner's
-> ML-DSA-44 public key and its short address. The founder private key is generated offline by the
-> owner with the wallet and never enters this repository. See **[SWITCHOVER.md](SWITCHOVER.md)**.
+> **Live founder address:** `13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93`
+> The founder ML-DSA-44 key was generated offline by the owner; only the public key and this short
+> address are in `src/main.rs`. The private key is not in this repository. The node still refuses
+> to start if the constants are reverted to placeholders, if the key is invalid, or if the retired
+> v8 founder is used. Operational switchover: **[SWITCHOVER.md](SWITCHOVER.md)**.
 
 ## Key Features
 
@@ -51,7 +52,9 @@ cargo test                 # 29 unit tests
 
 ## Run a node
 
-1. Set the founder constants (once, see [SWITCHOVER.md](SWITCHOVER.md)); `./target/release/methalox_end_game check-founder <PUBKEY_HEX> <ADDRESS>` verifies a pair.
+1. The founder constants are already set (address `13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93`). Recheck with
+   `./target/release/methalox_end_game check-founder <PUBKEY_HEX> <ADDRESS>` if you need to confirm.
+   Then follow [SWITCHOVER.md](SWITCHOVER.md) to stop the old node, wipe state and start v9.
 2. Start:
 
 ```bash

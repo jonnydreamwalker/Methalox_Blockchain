@@ -74,7 +74,7 @@ A block can only be accepted when it extends the node's own tip, so it must desc
 
 ## Founder
 
-Genesis allocates 21,000,000,000 XSX and a stake of 10,000,000 to the founder address, which is also the only genesis validator. The founder is defined by two constants, `FOUNDER_MLDSA_PUBLIC_HEX` (an ML-DSA-44 public key) and `FOUNDER_ADDRESS` (its SHA-256). They ship as **placeholders**: the node refuses to start until they are replaced with a valid pair (1312-byte key, address = SHA-256 of the key), and it always refuses the retired v8 founder. The founder private key is generated offline by the owner with the wallet and never enters the repository or the node. `SWITCHOVER.md` has the exact procedure. A test-only environment variable can supply a throwaway founder on a separate `-dev` chain id.
+Genesis allocates 21,000,000,000 XSX and a stake of 10,000,000 to the founder address, which is also the only genesis validator. The founder is defined by two constants, `FOUNDER_MLDSA_PUBLIC_HEX` (an ML-DSA-44 public key) and `FOUNDER_ADDRESS` (its SHA-256). **The live founder address is `13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93`.** The public key was generated offline by the owner; the private key never enters the repository or the node. The node still refuses to start if the constants are reverted to placeholders, if the key is not a valid 1312-byte ML-DSA-44 public key, if the address is not hex(SHA-256(public key)), or if the retired v8 founder is used. `SWITCHOVER.md` has the operational procedure (wipe old state, start, verify, rollback). A test-only environment variable can supply a throwaway founder on a separate `-dev` chain id.
 
 ## Tokenomics
 
