@@ -1,1 +1,1 @@
-$(cat /tmp/updated_main.rs)
+// placeholder - will be replaced
