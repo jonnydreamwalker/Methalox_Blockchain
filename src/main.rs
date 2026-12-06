@@ -119,14 +119,12 @@ struct MethaloxChain {
 
 impl MethaloxChain {
     fn new(node_address: String) -> Self {
-        let genesis_timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("Time went backwards")
-            .as_secs();
+        // Deterministic genesis — every fresh node gets the exact same chain
+        const GENESIS_TIMESTAMP: u64 = 1_700_000_000;
 
         let mut genesis = Block {
             index: 0,
-            timestamp: genesis_timestamp,
+            timestamp: GENESIS_TIMESTAMP,
             transactions: vec![],
             prev_hash: "0".to_string(),
             hash: String::new(),
@@ -195,17 +193,19 @@ impl MethaloxChain {
         hex::encode(Sha256::digest(&serialized))
     }
 
-    fn is_lottery_winner(prev_hash: &str, validator: &str, stake: u64, total_stake: u64) -> bool {
-        if total_stake == 0 || stake == 0 {
+    fn is_reward_eligible(prev_hash: &str, validator: &str, stake: u64, total_stake: u64) -> bool {
+        if total_stake == 0 || stake == 0 || stake > total_stake {
             return false;
         }
         let mut hasher = Sha256::new();
+        hasher.update(b"METHALOX_POS_V1");
         hasher.update(prev_hash.as_bytes());
         hasher.update(validator.as_bytes());
-        let hash = hasher.finalize();
-        let value = u64::from_le_bytes(hash[0..8].try_into().unwrap());
-        let threshold = u64::MAX - (u64::MAX / total_stake) * stake;
-        value <= threshold
+        let digest = hasher.finalize();
+        let random_value = u128::from_be_bytes(digest[0..16].try_into().unwrap());
+        let threshold = ((u128::MAX / total_stake as u128) * stake as u128)
+            + ((u128::MAX % total_stake as u128) * stake as u128 / total_stake as u128);
+        random_value < threshold
     }
 
     fn validate_block(&self, block: &Block) -> bool {
@@ -228,7 +228,7 @@ impl MethaloxChain {
 
         let total_stake: u64 = self.staked.values().sum();
         let stake = self.staked.get(&block.validator).copied().unwrap_or(0);
-        if !Self::is_lottery_winner(&block.prev_hash, &block.validator, stake, total_stake) {
+        if !Self::is_reward_eligible(&block.prev_hash, &block.validator, stake, total_stake) {
             return false;
         }
 
@@ -288,8 +288,10 @@ impl MethaloxChain {
 
         let shortfall = SUPPLY_CAP.saturating_sub(self.xsx_circulating);
         let dynamic = shortfall / CAP_TO_MINT_RATIO;
-        let tail_reward_total = BASE_TAIL_REWARD + dynamic;
-
+        let mut tail_reward_total = BASE_TAIL_REWARD + dynamic;
+        if tail_reward_total > shortfall {
+            tail_reward_total = shortfall;
+        }
         if tail_reward_total == 0 {
             return;
         }
@@ -317,7 +319,7 @@ impl MethaloxChain {
         }
 
         let my_stake = self.staked.get(&self.node_address).copied().unwrap_or(0);
-        if !Self::is_lottery_winner(&last_block.hash, &self.node_address, my_stake, total_stake) {
+        if !Self::is_reward_eligible(&last_block.hash, &self.node_address, my_stake, total_stake) {
             return None;
         }
 
@@ -333,17 +335,24 @@ impl MethaloxChain {
 
         let mut fees_this_block = HashMap::new();
         for tx in &valid_txs {
-            if !matches!(tx.kind, TransactionKind::Stake { .. }) {
-                let fee = tx.amount * TX_FEE_BPS / 10000;
+            let fee = if matches!(tx.kind, TransactionKind::Stake { .. }) { 0 } else { tx.amount * TX_FEE_BPS / 10000 };
+            if fee > 0 {
                 *fees_this_block.entry(tx.asset.clone()).or_insert(0) += fee;
             }
 
-            let fee = tx.amount * TX_FEE_BPS / 10000;
             let (balance, _) = Self::get_balance_mut(&mut self.balances, &tx.from, &tx.asset);
             *balance -= tx.amount + fee;
 
-            let (to_balance, _) = Self::get_balance_mut(&mut self.balances, &tx.to, &tx.asset);
-            *to_balance += tx.amount;
+            match &tx.kind {
+                TransactionKind::Stake { amount, .. } => {
+                    *self.staked.entry(tx.from.clone()).or_insert(0) += *amount;
+                    self.validators.insert(tx.from.clone());
+                }
+                _ => {
+                    let (to_balance, _) = Self::get_balance_mut(&mut self.balances, &tx.to, &tx.asset);
+                    *to_balance += tx.amount;
+                }
+            }
 
             let (_, nonce) = Self::get_balance_mut(&mut self.balances, &tx.from, &tx.asset);
             *nonce += 1;
@@ -396,46 +405,57 @@ impl MethaloxChain {
     }
 
     fn apply_incoming_block(&mut self, block: Block) -> bool {
-        if self.validate_block(&block) && block.index as usize == self.blocks.len() {
-            println!("Accepted incoming block {} from network (validator: {})", block.index, block.validator);
-            self.blocks.push(block.clone());
-
-            for tx in &block.transactions {
-                if self.validate_tx(tx).is_err() {
-                    continue;
-                }
-                let fee = tx.amount * TX_FEE_BPS / 10000;
-                let (balance, _) = Self::get_balance_mut(&mut self.balances, &tx.from, &tx.asset);
-                *balance -= tx.amount + fee;
-                let (to_balance, _) = Self::get_balance_mut(&mut self.balances, &tx.to, &tx.asset);
-                *to_balance += tx.amount;
-                let (_, nonce) = Self::get_balance_mut(&mut self.balances, &tx.from, &tx.asset);
-                *nonce += 1;
-            }
-
-            for (asset, total_fee) in block.fees_collected {
-                let validator_share = total_fee / 2;
-                let founder_rake = total_fee - validator_share;
-                let (val_balance, _) = Self::get_balance_mut(&mut self.balances, &block.validator, &asset);
-                *val_balance += validator_share;
-
-                if asset == "XSX" {
-                    let burn_amount = (founder_rake as f64 * XSX_BURN_RATE) as u64;
-                    let founder_keep = founder_rake - burn_amount;
-                    let (founder_balance, _) = Self::get_balance_mut(&mut self.balances, FOUNDER_ADDRESS, &asset);
-                    *founder_balance += founder_keep;
-                } else {
-                    let (founder_balance, _) = Self::get_balance_mut(&mut self.balances, FOUNDER_ADDRESS, &asset);
-                    *founder_balance += founder_rake;
-                }
-            }
-
-            self.distribute_tail_reward();
-            self.save_to_disk();
-            true
-        } else {
-            false
+        if !(self.validate_block(&block) && block.index as usize == self.blocks.len()) {
+            return false;
         }
+        // Atomic: all txs must be valid before any state change
+        for tx in &block.transactions {
+            if self.validate_tx(tx).is_err() {
+                println!("Rejecting block {}: invalid transaction", block.index);
+                return false;
+            }
+        }
+        println!("Accepted incoming block {} from network (validator: {})", block.index, block.validator);
+        self.blocks.push(block.clone());
+
+        for tx in &block.transactions {
+            let fee = if matches!(tx.kind, TransactionKind::Stake { .. }) { 0 } else { tx.amount * TX_FEE_BPS / 10000 };
+            let (balance, _) = Self::get_balance_mut(&mut self.balances, &tx.from, &tx.asset);
+            *balance -= tx.amount + fee;
+            match &tx.kind {
+                TransactionKind::Stake { amount, .. } => {
+                    *self.staked.entry(tx.from.clone()).or_insert(0) += *amount;
+                    self.validators.insert(tx.from.clone());
+                }
+                _ => {
+                    let (to_balance, _) = Self::get_balance_mut(&mut self.balances, &tx.to, &tx.asset);
+                    *to_balance += tx.amount;
+                }
+            }
+            let (_, nonce) = Self::get_balance_mut(&mut self.balances, &tx.from, &tx.asset);
+            *nonce += 1;
+        }
+
+        for (asset, total_fee) in block.fees_collected {
+            let validator_share = total_fee / 2;
+            let founder_rake = total_fee - validator_share;
+            let (val_balance, _) = Self::get_balance_mut(&mut self.balances, &block.validator, &asset);
+            *val_balance += validator_share;
+
+            if asset == "XSX" {
+                let burn_amount = (founder_rake as f64 * XSX_BURN_RATE) as u64;
+                let founder_keep = founder_rake - burn_amount;
+                let (founder_balance, _) = Self::get_balance_mut(&mut self.balances, FOUNDER_ADDRESS, &asset);
+                *founder_balance += founder_keep;
+            } else {
+                let (founder_balance, _) = Self::get_balance_mut(&mut self.balances, FOUNDER_ADDRESS, &asset);
+                *founder_balance += founder_rake;
+            }
+        }
+
+        self.distribute_tail_reward();
+        self.save_to_disk();
+        true
     }
 
     fn save_to_disk(&self) {
@@ -638,5 +658,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 // יְהֹוָה יִרְאֶה
+
 
 
