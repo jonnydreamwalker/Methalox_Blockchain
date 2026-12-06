@@ -1,53 +1,56 @@
-# MethaloxChain Node Deployment Guide
+# MethaloxChain Node Deployment Guide (v6)
 
-This guide will help you set up and run a MethaloxChain validator node. The process is straightforward and works on Ubuntu Linux (tested on Ubuntu 22.04).
+Experimental research node. No real value.
 
-**Estimated Cost on Oracle Cloud Infrastructure (OCI)**:
-- Free tier instances (Ampere A1) are often out of stock.
-- A reliable small instance (VM.Standard.E5.Flex, 1 OCPU, 12 GB RAM) costs **approximately $2–$15 per month** depending on usage and credits.
-- You can run multiple nodes for $10–$50/month total.
+## Requirements
 
-## Step-by-Step Instructions
+- Ubuntu 22.04 or similar Linux
+- Rust (rustup)
+- Open ports: P2P (default 4001) and RPC (default 9933)
 
-### 1. Create an Ubuntu Instance (Example: Oracle Cloud)
+## Quick Start
 
-1. Log in to the OCI Console: https://cloud.oracle.com
-2. Go to **Compute** > **Instances** > **Create instance**.
-3. Name: e.g., `Methalox_Node_1`
-4. Image: Canonical Ubuntu 22.04
-5. Shape: VM.Standard.E5.Flex (or Ampere A1 if available)
-   - OCPU: 1
-   - Memory: 12 GB
-6. Networking: Use your existing VCN and public subnet (same as your primary node for easy sync).
-7. SSH keys: Paste your public SSH key.
-8. Create the instance.
-9. Note the **Public IP address**.
-
-### 2. SSH into Your New Instance
-
-From your local computer (Mac/Windows/Linux):
 ```bash
-ssh ubuntu@YOUR_PUBLIC_IP
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source $HOME/.cargo/env
+git clone https://github.com/jonnydreamwalker/Methalox_Blockchain.git
+cd Methalox_Blockchain
+cargo build --release
 ```
-
-The deployment instructions in this guide use Oracle Cloud Infrastructure (OCI) as an example provider due to its cost-effectiveness and compatibility with MethaloxChain node requirements. This is provided solely for illustrative purposes to demonstrate a typical setup process.
-
-MethaloxChain nodes can be deployed on any compatible Linux-based server (cloud provider or dedicated hardware) that meets the system requirements and does not prohibit blockchain node operation in its terms of service.
-
-Users are responsible for reviewing the provider's acceptable use policy to ensure compliance, as some providers restrict blockchain-related activities.
-
-This flexibility supports broad accessibility and decentralization of the MethaloxChain network.
 
 ## Environment Variables
 
-- `METHALOX_NODE_ADDRESS`: Your node's address (default: node_001). Use a unique value per node.
-- `METHALOX_STATE_FILE`: Path to the state file (default: chain_state.bin). Use different files for multiple nodes on the same machine.
-- `METHALOX_PORT`: P2P listen port (default: 4001).
-- `METHALOX_BOOTNODE`: Optional bootstrap multiaddr for remote peers.
-
-Example:
 ```bash
-export METHALOX_NODE_ADDRESS=my_validator_01
-export METHALOX_STATE_FILE=/data/chain_state.bin
+export METHALOX_NODE_ADDRESS=<your_ml_dsa_hex_or_founder_hex>
+export METHALOX_STATE_FILE=chain_state.bin
+export METHALOX_PORT=4001
+export METHALOX_RPC_PORT=9933
+# optional
+export METHALOX_BOOTNODE=/ip4/x.x.x.x/tcp/4001/p2p/<peer_id>
+```
+
+To produce blocks the node address must have stake (the founder address is staked at genesis).
+
+## Run
+
+```bash
 ./target/release/methalox_end_game
 ```
+
+Or background:
+
+```bash
+nohup ./target/release/methalox_end_game > methalox.log 2>&1 &
+```
+
+## Multiple Nodes on One Machine
+
+Use different `METHALOX_PORT`, `METHALOX_RPC_PORT`, and `METHALOX_STATE_FILE` for each process.
+
+## Notes
+
+- Genesis is deterministic.
+- State saves to the configured file.
+- This is research software. See LEGAL_DISCLAIMER.md.
+
+**Last updated**: December 6, 2026
