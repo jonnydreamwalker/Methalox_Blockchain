@@ -61,7 +61,7 @@ nohup ./target/release/methalox_end_game > methalox.log 2>&1 &
   1. The online machine exports an **unsigned transaction** as a file or multi-part QR (`create-unsigned`).
   2. The offline machine checks and **signs** it (`sign-offline`).
   3. The **signed transaction** comes back over QR / USB / file, gets verified with the node's own rules (`import-signed`), and is **broadcast**.
-- **Hardware.** Ledger over USB through the Ethereum app (`m/44'/60'/0'/0/i`, paired as watch-only accounts). Tangem cards act as air-gapped signers through a phone, signing the raw SHA-256 transaction hash. Bluetooth Ledger isn't supported on desktop.
+- **Hardware.** Ledger and Trezor over USB (Ledger through the Ethereum app, Trezor through Ethereum message signing; `m/44'/60'/0'/0/i`, paired as watch-only accounts, both signing the EIP-191 form this node accepts). Tangem cards act as air-gapped signers through a phone, signing the raw SHA-256 transaction hash. Bluetooth Ledger isn't supported on desktop.
 
 The wallet project lives next to the node in `Methalox_Wallet/`. See its README for commands.
 

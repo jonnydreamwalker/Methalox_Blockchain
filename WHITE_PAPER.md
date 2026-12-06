@@ -64,6 +64,7 @@ The reference wallet product is the **Event Horizon Wallet**. Its app and deskto
   1. The online machine creates an **unsigned transaction** and exports it as a file (USB) or as multi-part QR codes.
   2. The offline machine shows a summary and signs it.
   3. The **signed transaction** goes back to the online machine by QR / USB / file, is checked with the same verification logic the node uses, and is **broadcast**.
+- **Trezor**: USB through Ethereum message signing on the same BIP-44 paths. Trezor firmware also wraps messages (EIP-191), so Trezor accounts use the same 66-byte EIP-191 signature form as Ledger.
 - **Ledger**: USB-HID through the Ethereum app on BIP-44 paths m/44'/60'/0'/0/i (XSX has no registered SLIP-44 coin type). Accounts are paired as watch-only and signed on demand. Bluetooth isn't supported on desktop.
 - **Tangem**: cards are reached through NFC on a phone. A desktop exports the 32-byte transaction hash, the card signs it with a Tangem SDK companion app, and the 64-byte signature is imported back and verified. This uses the plain secp256k1 path.
 
