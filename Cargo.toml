@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-libp2p = { version = "0.53", features = ["tcp", "tokio", "noise", "yamux", "gossipsub", "kad", "autonat", "mdns", "relay"] }
+libp2p = { version = "0.53", features = ["tcp", "tokio", "noise", "yamux", "gossipsub", "kad", "autonat", "mdns", "relay", "macros"] }
 tokio = { version = "^1", features = ["full"] }
 futures = "^0.3"
 bincode = "^1"
