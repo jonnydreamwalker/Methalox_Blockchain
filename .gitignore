@@ -1,5 +1,18 @@
+# Build output
 target/
-.DS_Store
 *.log
+
+# Chain / wallet state: never commit
 chain_state.bin
-CACHEDIR.TAG
+*.bin
+*.bin.*
+*.bak*
+*keystore*
+*.keystore
+PASSPHRASE*
+*.pem
+.env
+.env.*
+
+# macOS
+.DS_Store
