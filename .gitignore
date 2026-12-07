@@ -3,3 +3,10 @@ target/
 *.log
 chain_state.bin
 CACHEDIR.TAG
+
+# node runtime files — never commit
+chain_state*
+*.sk
+peer_identity*
+private_domains/
+.env
