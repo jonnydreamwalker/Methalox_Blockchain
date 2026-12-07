@@ -2081,7 +2081,7 @@ dependencies = [
 
 [[package]]
 name = "methalox"
-version = "13.4.1"
+version = "13.5.0"
 dependencies = [
  "bincode",
  "bulletproofs",
@@ -2099,6 +2099,7 @@ dependencies = [
  "pqcrypto-traits",
  "rand 0.8.8",
  "redb",
+ "secp256k1",
  "serde",
  "serde_json",
  "sha2",
@@ -3001,6 +3002,24 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+[[package]]
+name = "secp256k1"
+version = "0.29.100"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa163bcf53957be4beb29c82e6ea07c604dc6e27b7bd904ab8163dfb4ee9a3a9"
+dependencies = [
+ "secp256k1-sys",
+]
+
+[[package]]
+name = "secp256k1-sys"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d4387882333d3aa8cb20530a17c69a3752e97837832f34f6dccc760e715001d9"
+dependencies = [
+ "cc",
+]
 
 [[package]]
 name = "semver"

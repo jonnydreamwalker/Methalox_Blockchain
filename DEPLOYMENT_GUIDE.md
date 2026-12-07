@@ -1,6 +1,6 @@
-# MethaloxChain Node Deployment Guide (v13.4.1)
+# MethaloxChain Node Deployment Guide (v13.5.0)
 
-Experimental research node. No real value. See LEGAL_DISCLAIMER.md.
+Experimental research node. No real value. See LEGAL_DISCLAIMER.md in the repository.
 
 ## Requirements
 
@@ -11,26 +11,36 @@ Experimental research node. No real value. See LEGAL_DISCLAIMER.md.
 ## Build
 
 ```bash
-git clone https://github.com/jonnydreamwalker/Methalox_Blockchain.git
-cd Methalox_Blockchain
 cargo build --release        # binary: target/release/methalox
+cargo test                   # 67 unit tests
 ```
 
-## Keys
+## This is a new network
+
+13.5.0 runs chain `methalox-v13`. It will not load a v11 / v12 / 13.4 `chain_state*.bin`
+(the node stops with an explicit error and does not modify the file) and it will not talk to
+v11.5 or 13.4 nodes. Start 13.5 nodes with a fresh `METHALOX_STATE_FILE` (default
+`chain_state_v13.bin`). Keep old state files for the old network; do not delete them for this.
+
+## Accounts
 
 ```bash
-./target/release/methalox keygen ~/methalox/validator_mldsa44.sk   # prints address=<pubkey hex>
+./target/release/methalox keygen mldsa44   ~/methalox/acct        # default, quantum-safe
+./target/release/methalox keygen dual      ~/methalox/card-acct <card_pubkey_hex>   # card + ML-DSA-44
+./target/release/methalox keygen secp256k1 ~/methalox/card-only <card_pubkey_hex>   # NOT quantum-safe
+./target/release/methalox account-info ~/methalox/acct
 ```
 
-Generate a validator key on the machine that runs the validator and keep the secret there (mode 600).
+`keygen` writes `account.pub` and the ML-DSA-44 secret `mldsa44.sk` (mode 600, directory mode 700)
+and prints the `address=` (64 hex chars) used for transfers and balances. Without a card public key,
+the secp256k1 / dual modes create a software `secp256k1.sk` that is **for tests only**.
 Never copy secret files, peer identities or `chain_state*.bin` into the repository.
 
 ## Follower node (default)
 
 ```bash
-export METHALOX_FOUNDER_ADDRESS=<network founder pubkey hex>   # identical on every peer
-export METHALOX_NODE_ADDRESS=<any label or your pubkey hex>
-export METHALOX_STATE_FILE=$HOME/methalox/chain_state_v11.bin
+export METHALOX_FOUNDER_ADDRESS=<founder ML-DSA-44 public key hex>   # identical on every peer
+export METHALOX_STATE_FILE=$HOME/methalox/chain_state_v13.bin
 export METHALOX_PEER_KEY_FILE=$HOME/methalox/peer_identity.ed25519
 export METHALOX_PORT=4001
 export METHALOX_RPC_PORT=9933
@@ -40,19 +50,27 @@ export METHALOX_BOOTNODE=/ip4/<ip>/tcp/4001/p2p/<PeerId>        # optional; mDNS
 
 ## Producing (validator) node
 
-Production is **off by default**. All three are required:
+Validators must be **ML-DSA-44** accounts. Production is off by default; all three are required:
 
 ```bash
 export METHALOX_ENABLE_EXPERIMENTAL_POS=1
-export METHALOX_VALIDATOR_SECRET_FILE=$HOME/methalox/validator_mldsa44.sk   # chmod 600
-export METHALOX_NODE_ADDRESS=<address printed by keygen>
+export METHALOX_VALIDATOR_SECRET_FILE=$HOME/methalox/acct/mldsa44.sk     # chmod 600
+export METHALOX_NODE_ADDRESS=<mldsa44_public_key printed by keygen>
 ```
 
-and the address must have stake. The founder is staked at genesis. Any other key needs XSX
-and then a stake transaction:
+and the account must have stake. The founder is staked at genesis. Any other ML-DSA-44 account
+needs XSX and then:
 
 ```bash
-./target/release/methalox stake http://127.0.0.1:9933 $METHALOX_VALIDATOR_SECRET_FILE <address> <amount>
+./target/release/methalox stake http://127.0.0.1:9933 $HOME/methalox/acct <amount>
+```
+
+## Sending from a hardware card account
+
+```bash
+methalox prepare-tx http://127.0.0.1:9933 ~/methalox/card-acct <to_address> <amount> tx.hex   # prints secp256k1_digest
+# card: raw ECDSA over the 32-byte digest, low-S, compact r||s (64 bytes hex)
+methalox submit-tx  http://127.0.0.1:9933 ~/methalox/card-acct tx.hex <signature_hex>
 ```
 
 ## Private domains (optional)
@@ -60,22 +78,20 @@ and then a stake transaction:
 Set `METHALOX_PRIVATE_RPC_TOKEN` (≥ 32 bytes), `METHALOX_PRIVATE_DB_MASTER_KEY_HEX` (64 hex chars),
 optionally `METHALOX_PRIVATE_DATA_DIR`, and for each domain
 `METHALOX_DOMAIN_HEX_<HEX(domain id)>_AUTHORITY_PUBLIC_KEY_HEX` / `..._SECRET_FILE`.
+Anchors are signed by the node's ML-DSA-44 validator key, so a node that should anchor needs
+`METHALOX_VALIDATOR_SECRET_FILE`. Participants sign transfer payloads with
+`methalox private-sign <participant mldsa44.sk> <payload_hex>`.
 
 ## Multiple nodes on one machine
 
-Give each process its own `METHALOX_PORT`, `METHALOX_RPC_PORT`, `METHALOX_STATE_FILE` and
-`METHALOX_PEER_KEY_FILE`. `scripts/multinode_test.sh` does this automatically with throwaway keys.
+Give each process its own `METHALOX_PORT`, `METHALOX_RPC_PORT`, `METHALOX_STATE_FILE`,
+`METHALOX_PEER_KEY_FILE` and `METHALOX_PRIVATE_DATA_DIR`. `scripts/multinode_test.sh` does this
+automatically with throwaway keys in `/tmp` that it deletes on exit.
 
 ## Background run
 
 ```bash
 nohup ./target/release/methalox > methalox.log 2>&1 &
 ```
-
-## Notes
-
-- Chain ID `methalox-v11`; genesis and gossip topics derive from `METHALOX_FOUNDER_ADDRESS`.
-- 13.4.x accepts v11/v12 state files but uses `METHALOX_POS_V2` eligibility, so it does not
-  interoperate with v11.5 producers.
 
 **Last updated**: December 7, 2026

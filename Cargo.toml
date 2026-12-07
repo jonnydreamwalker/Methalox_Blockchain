@@ -1,8 +1,8 @@
 [package]
 name = "methalox"
-version = "13.4.1"
+version = "13.5.0"
 edition = "2021"
-description = "Methalox / XSX experimental hybrid Layer-1 research node (v13.4.1)"
+description = "Methalox / XSX experimental hybrid Layer-1 research node (v13.5.0)"
 license = "Proprietary"
 publish = false
 rust-version = "1.87"
@@ -31,6 +31,7 @@ curve25519-dalek = { version = "4", features = ["rand_core"] }
 merlin = "3"
 redb = "2"
 subtle = "2"
+secp256k1 = { version = "0.29", features = ["global-context"] }
 
 [profile.release]
 lto = true
