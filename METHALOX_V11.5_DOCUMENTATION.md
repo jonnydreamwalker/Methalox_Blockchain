@@ -1,5 +1,7 @@
 # Methalox / XSX — v11.5.0 Documentation
 
+> **Superseded:** main now carries v13.4.1. See README.md, WHITE_PAPER.md, CHANGELOG.md and TEST_REPORT.md. This file documents v11.5.0 only and is kept for history.
+
 **Status:** Experimental research node  
 **Version:** `11.5.0`  
 **Chain ID:** `methalox-v11`  

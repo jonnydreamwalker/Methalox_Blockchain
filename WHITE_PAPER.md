@@ -1,101 +1,149 @@
 # MethaloxChain Technical White Paper
 
-## Version 1.3 (Dual-Signature + Methalox Wallet)
-**Date**: December 6, 2026  
-**Author**: Jonny Dreamwalker  
+## Version 13.4.1 (Hybrid public chain + private settlement domains)
+**Date**: December 7, 2026
+**Author**: Jonny DreamWalker
+**Node release**: `13.4.1` · **Chain ID**: `methalox-v11`
 
 ## Abstract
 
-MethaloxChain is an experimental Layer 1 blockchain node written in Rust. The native asset is XSX. The implementation supports dual transaction signatures: ML-DSA-44 (NIST FIPS 204, quantum-resistant) and secp256k1 ECDSA (for hardware wallet and air-gapped compatibility). Consensus uses SHA-256 stake-weighted reward eligibility, a 105 billion XSX supply cap with controlled tail emission, differential fees with a 1% burn on the founder rake, and native multi-asset balances. Networking is libp2p (gossipsub + mDNS). State is persisted with bincode.
+MethaloxChain is an experimental Layer-1 research node written in Rust, with XSX as the native
+asset. Version 13.4.x is a *hybrid* design: a public chain whose transactions and blocks are
+signed with ML-DSA-44 (NIST FIPS 204), plus private settlement domains in which balances are
+hidden behind Pedersen commitments and Bulletproofs, transfer details are delivered to parties
+through ML-KEM-768 (FIPS 203) key encapsulation with XChaCha20-Poly1305, and each private
+settlement is recorded on the public chain as an amount-free anchor transaction.
+This document describes what the 13.4.1 code actually implements. It is research software,
+not audited, and carries no real value.
 
-The companion Methalox wallet (GUI named Methalox) supports multiple accounts, hot wallet operation, and cold air-gapped signing (QR/file transfer so private keys never touch online devices).
+## 1. System architecture
 
-This document describes the current research node and wallet design. It is not production software and carries no real value.
+One binary, `methalox` (single source file `src/main.rs`):
 
-## Introduction
+- Public chain: block production/validation, mempool, multi-asset balances, XSX stake.
+- libp2p networking: TCP + Noise + Yamux, Gossipsub (blocks, transactions, sync), mDNS,
+  Identify, Ping, and a request-response (CBOR) channel for private escrow receipts.
+- JSON-RPC over HTTP (loopback by default).
+- Persistence: bincode chain state (`METHALOX_STATE_FILE`, written atomically via a temp file);
+  private domains in encrypted redb databases.
+- Client subcommands: `keygen`, `kem-keygen`, `loadgen`, `transfer`, `stake`.
 
-MethaloxChain is an independent research project. The single-file node prioritizes simplicity, post-quantum signatures, and practical hardware/air-gap compatibility via dual signatures. Leader selection uses a deterministic SHA-256 stake-weighted eligibility check. Genesis is deterministic.
+## 2. Cryptography
 
-XSX is the native unit used for fees and staking.
+| Use | Algorithm |
+|---|---|
+| Transaction signatures | ML-DSA-44 detached signature over `bincode(tx)` with an empty `signature` field. The tx's `chain_id` is inside the signed bytes, so a tx signed for another chain fails verification. |
+| Block signatures | ML-DSA-44 over the block hash (hex string bytes) by the producing validator |
+| Addresses | Hex of the 1312-byte ML-DSA-44 public key; validator IDs are `sha256(pubkey)` hex |
+| Hashing / eligibility | SHA-256 |
+| Private envelopes | ML-KEM-768 encapsulation per recipient + HKDF-SHA256 + XChaCha20-Poly1305 |
+| Private amounts | Pedersen commitments (Ristretto) + aggregated Bulletproofs range proofs (8-way) |
+| Private DB at rest | XChaCha20-Poly1305 + HMAC; keys derived by HKDF from `METHALOX_PRIVATE_DB_MASTER_KEY_HEX`, which is never written to the DB |
+| Peer identity / transport | Ed25519 libp2p identity, Noise transport (classical; not post-quantum) |
 
-The Methalox wallet provides a Tangem-like experience: multi-account management, hot mode for online use, and cold mode with full air gap for high-security storage.
+**secp256k1 is not present in 13.4.x.** The node accepts only ML-DSA-44 transaction
+signatures; the dual-signature (secp256k1 hardware wallet) path described in white paper
+v1.3 for the v11-era node is not part of this code line.
 
-## System Architecture
+### Transaction format (consensus-critical field order)
 
-Single binary (`methalox_end_game`):
+`from, to, amount, kind, signature, timestamp, nonce, commitment, blinding_factor, asset, chain_id`
 
-- Block production and validation
-- Transaction pool
-- Multi-asset balances and XSX stake
-- libp2p gossipsub (blocks, transactions, sync) + mDNS
-- JSON-RPC for transaction submission (port configurable)
-- Bincode state file (path configurable)
+`kind` is `Transfer`, `Stake { amount, vrf_pubkey }` or `AnchorPrivate { anchor }`.
+The sender's public key is carried in `from` (there is no separate `public_key` field in this
+line). A unit test (`transaction_field_order_is_frozen`) fails if the order changes, because
+reordering fields changes the signed bytes.
 
-## Consensus
+## 3. Consensus (as implemented)
 
-Stake-weighted reward eligibility:
+- **Validators** are registered by a `Stake` transaction (debit must equal the staked amount);
+  the founder's validator ID is staked 10,000,000 XSX at genesis.
+- **Eligibility**: for parent hash *p*, validator ID *v* and round *r*,
+  `SHA-256("METHALOX_POS_V2" ‖ p ‖ v ‖ r)`; the first 16 bytes as a u128 must be below
+  `u128::MAX · stake / total_stake`. Round `r = (block_ts − parent_ts) / 10 s`, so eligibility
+  is re-drawn every 10 seconds after the parent for liveness. Several validators can be eligible
+  in the same round. This is a deterministic stake-weighted lottery, **not** a VRF: the
+  `vrf_proof` / `vrf_output` block fields exist but are empty and unchecked.
+- **Production**: when the node is eligible and either the mempool has transactions or the
+  empty-block heartbeat (`METHALOX_HEARTBEAT_SECS`, default 20 s) has elapsed. At most 64 txs
+  and 600 KiB per block; one tx per (sender, asset) per block.
+- **Block validity**: correct index and parent, recomputed hash, valid ML-DSA-44 signature by a
+  registered validator, eligibility for its round, timestamp not more than 120 s ahead of local
+  time nor more than 120 s behind the parent, fee map equal to the recomputed fees, every tx valid
+  against the running parent state (chain ID, signature, sequential nonce, balance, stake shape),
+  and no overflow in fees / rewards.
+- **Fork choice**: the longer chain wins; on equal length, the lexicographically lower tip hash.
+  Non-extending blocks are held in a side store (within ±64 heights, ≤ 64 per validator); a
+  reorg is taken only if the common ancestor is at most 64 blocks below the local tip, and only
+  after the whole candidate branch replays successfully on a scratch copy (atomic).
+- **Equivocation**: two different blocks at the same height by the same validator are logged as
+  evidence. There is no slashing and no finality gadget (no BFT finality).
+- **Experimental PoS gate**: block production is off by default. A node produces only with
+  `METHALOX_ENABLE_EXPERIMENTAL_POS=1`, a validator secret matching `METHALOX_NODE_ADDRESS`, and
+  stake. Without the flag the node logs "Follower-only mode" and only validates and relays.
 
-- SHA-256 over previous block hash + validator address + domain separator.
-- Higher stake increases eligibility probability.
-- Incoming blocks must pass continuity, hash, and eligibility checks.
-- Target block interval is approximately one second.
+### Chain ID and compatibility
 
-This is a deterministic eligibility primitive, not a full production VRF or fork-choice protocol.
+`CHAIN_ID = "methalox-v11"` is the network identifier, not the software version. It is bound into
+every signed transaction, checked on state load, and the gossip topics are
+`methalox-{blocks,txs,sync}-v11-<genesis_fp>`, where `genesis_fp` derives from the founder
+address. 13.4.x reads v11 (format 11) and v12 (format 12, adds the private-anchor index) state
+files. Note: 13.4.x uses the `METHALOX_POS_V2` eligibility domain (with rounds); v11.5 used
+`METHALOX_POS_V1`, so 13.4.x and v11.5 nodes do not accept each other's blocks even though the
+chain ID is the same.
 
-## Cryptography
+## 4. Private settlement domains
 
-- Transaction signatures: Dual support.
-  - ML-DSA-44 (quantum-resistant) for long public keys.
-  - secp256k1 ECDSA (33-byte compressed public keys) for Ledger, Tangem, and air-gapped cold wallets. Signatures over SHA-256 of the serialized transaction (64 or 65-byte signatures supported).
-- Detection is by public key length (33 bytes = secp256k1, otherwise ML-DSA-44).
-- Addresses are the hex encoding of the public key.
-- Block hashing and eligibility: SHA-256.
-- libp2p peer identities currently use Ed25519 (classical). This is separate from chain signatures.
+- A domain keeps participant balances privately in an encrypted redb database, with an ML-DSA-44
+  *domain authority* key loaded from local files (never over RPC/P2P).
+- Participants register an ML-DSA-44 signing key and an ML-KEM-768 encapsulation key; both can
+  be rotated (signing rotation needs the current key) and KEM keys can be revoked.
+- A private transfer is signed by the sender; it carries Pedersen commitments with an aggregated
+  Bulletproofs proof of non-negative balances, and per-recipient ML-KEM envelopes for the
+  recipient and any disclosure recipients named in the signed payload (e.g. an auditor).
+  Wrong keys cannot decrypt; failed transfers do not change balances or nonces.
+- **Public anchor**: a zero-amount `AnchorPrivate` tx (asset `PRIVATE_ANCHOR`) records a
+  domain's settlement on the public chain, once per (domain, transaction ID), with no public amount.
+- **Cross-domain escrow**: sender-authorized lock → signed receipts relayed peer-to-peer
+  (`/methalox/escrow-relay/1`) → commit/finalize, or abort/release with destination
+  acknowledgment; replays are idempotent.
+- Private RPCs require `METHALOX_PRIVATE_RPC_TOKEN` (≥ 32 bytes); without it they are disabled.
 
-## Wallet: Methalox
+## 5. Tokenomics
 
-The Methalox application (GUI name: Methalox) is designed for multi-account support with clear hot/cold separation:
+- Supply cap 105,000,000,000 XSX; genesis allocation 21,000,000,000 XSX to the founder.
+- Fee 10 bps of the amount (Stake and anchor txs pay 0). Per asset, half (rounded down) goes to
+  the block producer and the rest is the founder rake; on XSX 1 % of the rake is burned (integer
+  division) and removed from circulating supply.
+- Tail emission per block: 50 XSX + (cap − circulating) / 10,000,000, capped at the remaining
+  shortfall, paid pro-rata to stake to each validator's spendable address.
 
-- **Multi-account**: Create and manage multiple addresses/accounts in one interface.
-- **Hot wallet mode**: Online key management for frequent, smaller-value transactions. Keys can be stored encrypted on the device.
-- **Cold wallet / air-gap mode**: Private keys are generated and kept exclusively on an offline device. Transaction construction happens on the online side; the unsigned transaction is transferred (QR code, USB, or file) to the offline device for signing. The signed transaction is transferred back and broadcast. Private keys never leave the air-gapped environment.
-- Supports both ML-DSA-44 and secp256k1 key types for maximum flexibility (including hardware wallets).
+## 6. Networking and RPC
 
-This provides a practical path from hot daily use to cold long-term storage, similar in spirit to Tangem cards + app workflows.
+- Peers must share `METHALOX_FOUNDER_ADDRESS` (same genesis → same topics).
+- `METHALOX_BOOTNODE` dials a known peer; mDNS discovers LAN peers. Sync uses locator requests.
+- Public RPC: `health`, `get_status`, `get_height`, `get_balance`, `get_asset_balance`,
+  `get_block`, `get_private_anchor_status`, `submit_tx`. Private: `private_domain_*`.
 
-## Tokenomics
+## 7. Status and test evidence (13.4.1, December 7, 2026)
 
-- Supply cap: 105,000,000,000 XSX.
-- Genesis allocation: 21,000,000,000 XSX to the founder address.
-- Fees: 0.1% of amount (asset-specific).
-  - 50% to the block producer.
-  - 50% founder rake; on XSX, 1% of the rake is burned (integer division) and subtracted from circulating supply.
-- Tail emission: base 50 XSX + dynamic amount scaled to shortfall from cap, distributed pro-rata to stake. Capped so it cannot exceed remaining supply.
+- `cargo build --release` and `cargo test`: 0 errors, 0 warnings; 44/44 unit tests pass.
+- Local multi-node run (`scripts/multinode_test.sh`): 3 nodes stayed in exact lockstep, a
+  restarted follower caught up, malformed / unfunded / wrong-key transactions were rejected, and
+  two staked validators produced on one chain with no permanent fork. Numbers in `TEST_REPORT.md`.
 
-## Networking and RPC
+### Known limits
 
-- libp2p TCP + Noise + Yamux + Gossipsub + mDNS.
-- Topics: methalox-blocks, methalox-txs, methalox-sync.
-- RPC: `submit_tx` (bincode). Port set by `METHALOX_RPC_PORT` (default 9933).
-
-## Persistence
-
-State is saved to the file given by `METHALOX_STATE_FILE` (default `chain_state.bin`) on shutdown and periodically.
-
-## Environment Variables
-
-- `METHALOX_NODE_ADDRESS` (default node_001)
-- `METHALOX_STATE_FILE` (default chain_state.bin)
-- `METHALOX_PORT` (default 4001)
-- `METHALOX_RPC_PORT` (default 9933)
-- `METHALOX_BOOTNODE` (optional)
-
-## Status
-
-Dual-signature support compiles cleanly. The node produces blocks in local testing. The Methalox wallet skeleton supports the hot/cold air-gap multi-account model. It remains experimental research software. Multi-node adversarial testing, sequential candidate-state execution, independent fee verification, and a real VRF are still open items.
+Not production consensus: no VRF, no BFT finality, no slashing; 10 s rounds give slow and
+uneven liveness with few validators; libp2p transport is classical (Ed25519/Noise);
+timestamps are only loosely checked; there has been no external audit and no adversarial
+network test beyond the local checks above.
 
 ## IMPORTANT LEGAL DISCLAIMER
 
-MethaloxChain is experimental software provided “as is” for research and education only. It is not a security, investment product, or financial instrument. No returns, dividends, or economic benefits are promised. Users are solely responsible for legal compliance. Full disclaimer is in LEGAL_DISCLAIMER.md.
+MethaloxChain is experimental software provided “as is” for research and education only. It is
+not a security, investment product, or financial instrument. No returns, dividends, or economic
+benefits are promised. Users are solely responsible for legal compliance. Full disclaimer is in
+LEGAL_DISCLAIMER.md.
 
-**Last updated**: December 6, 2026
+**Last updated**: December 7, 2026
