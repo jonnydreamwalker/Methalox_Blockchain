@@ -1,3 +1,33 @@
+# Methalox / XSX — v11.5.0
+
+Experimental Layer-1 research node (signed blocks, locator sync, loadgen, 2/3-node sims).
+
+## Quick start
+```bash
+cargo build --release
+./target/release/methalox_end_game keygen ./validator_mldsa44.sk
+# set METHALOX_NODE_ADDRESS + METHALOX_FOUNDER_ADDRESS to printed address
+# set METHALOX_VALIDATOR_SECRET_FILE=./validator_mldsa44.sk
+./target/release/methalox_end_game
+```
+
+## Sims
+```bash
+# 2-node lockstep / catch-up
+./sim_2node.sh
+# 3-node (1 producer + 2 followers) — requires validator secret on A
+MODE=1prod HEAD_START=5 RUN_SECS=40 ./sim_3node.sh
+```
+
+## Load generator
+```bash
+./target/release/methalox_end_game loadgen http://127.0.0.1:9933 ./validator_mldsa44.sk <address> 20 1
+```
+
+Research / experimental only. Not production-ready.
+
+---
+
 # Methalox Blockchain (XSX)
 
 Experimental Layer 1 research node with dual-signature support and companion Methalox wallet.
