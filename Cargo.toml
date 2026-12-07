@@ -1,17 +1,28 @@
 [package]
 name = "methalox_end_game"
-version = "0.1.0"
+version = "11.5.0"
 edition = "2021"
+description = "Methalox / XSX experimental Layer-1 research node (v11.5)"
+license = "Proprietary"
+publish = false
 
 [dependencies]
-libp2p = { version = "0.53", features = ["tcp", "tokio", "noise", "yamux", "gossipsub", "kad", "autonat", "mdns", "relay", "macros"] }
-tokio = { version = "^1", features = ["full"] }
-futures = "^0.3"
-bincode = "^1"
-hex = "^0.4"
-serde = { version = "^1", features = ["derive"] }
-sha2 = "^0.10"
-rand = "^0.8"
-jsonrpsee = { version = "^0.16", features = ["server"] }
+tokio = { version = "1", features = ["full"] }
+futures = "0.3"
+libp2p = { version = "0.53", features = ["tcp", "noise", "yamux", "gossipsub", "mdns", "ping", "identify", "tokio", "macros"] }
+serde = { version = "1", features = ["derive"] }
+bincode = "1.3"
+hex = "0.4"
+serde_json = "1"
+sha2 = "0.10"
+jsonrpsee = { version = "0.24", features = ["server"] }
 pqcrypto-mldsa = "0.1"
 pqcrypto-traits = "0.3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
