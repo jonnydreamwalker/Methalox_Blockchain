@@ -1,6 +1,7 @@
 // בָּרוּךְ שֵׁם יֵשׁוּעַ הַמָּשִׁיחַ
-// Methalox / XSX hybrid research node — v13.4.1 (maintenance release of v13.4.0: clean 0-warning build,
-// ml-kem 0.3.4 KeyExport import, dead-code cleanup, extra transaction/chain-id tests).
+// Methalox / XSX hybrid research node — v13.5.0: selectable per-account signing modes
+// (ML-DSA-44 default / secp256k1 hardware card / dual), restored transaction field order with the
+// chain ID bound into the signing domain, and the new chain ID methalox-v13.
 // Replay-verified chain recovery and complete private-transfer client lifecycle.
 // Experimental only. No real value. See LEGAL_DISCLAIMER.md.
 
@@ -65,22 +66,24 @@ use tracing::{info, warn, error};
 use subtle::ConstantTimeEq;
 
 /// Software release label (reported by the `health` / `get_status` RPCs and the libp2p identify
-/// string). Not consensus-critical: changing it does not change genesis, gossip topics or signatures.
-pub const NODE_VERSION: &str = "13.4.1";
-/// Network / consensus identifier. This is NOT the software version: it is bound into every
-/// signed transaction (bincode payload), checked when loading saved state, and shared by the
-/// v11-family wire format (gossip topics `methalox-*-v11-<genesis_fp>`, state format 11/12).
-/// Changing it is a hard fork that invalidates existing state files and signed transactions,
-/// so it intentionally stays `methalox-v11` in the 13.4.x line (see CHANGELOG / decision list).
-pub const CHAIN_ID: &str = "methalox-v11";
-/// Default ML-DSA-44 validator secret path used by the `keygen` and `loadgen` subcommands.
-/// The node itself only loads a validator secret when METHALOX_VALIDATOR_SECRET_FILE is set.
-const DEFAULT_VALIDATOR_SECRET_FILE: &str = "validator_mldsa44.sk";
+/// string). Not consensus-critical.
+pub const NODE_VERSION: &str = "13.5.0";
+/// Network / consensus identifier. Bound into the transaction signing bytes, the block hash and
+/// block-signature domains, the gossip topics and the state file. `methalox-v13` is a new network:
+/// v11.5 / v13.4 (`methalox-v11`) transactions, blocks, peers and state files are rejected.
+pub const CHAIN_ID: &str = "methalox-v13";
+/// Block hash = SHA-256(BLOCK_HASH_DOMAIN ‖ u64le(len chain_id) ‖ chain_id ‖ bincode(header)).
+const BLOCK_HASH_DOMAIN: &[u8] = b"METHALOX-BLOCK-HASH-V13\0";
+/// Validators sign BLOCK_SIGNING_DOMAIN ‖ u64le(len chain_id) ‖ chain_id ‖ hash (ML-DSA-44 only).
+const BLOCK_SIGNING_DOMAIN: &[u8] = b"METHALOX-BLOCK-SIG-V13\0";
+/// State file = STATE_MAGIC ‖ bincode(PersistedChainState). Files without it (v11/v12) are refused.
+const STATE_MAGIC: &[u8] = b"METHALOX-STATE-V13\0";
+const STATE_FORMAT_VERSION: u32 = 13;
 
 const TX_FEE_BPS: u64 = 10;
 const SUPPLY_CAP: u64 = 105_000_000_000;
+/// Built-in founder ML-DSA-44 public key hex (override with METHALOX_FOUNDER_ADDRESS).
 const FOUNDER_ADDRESS: &str = "cf78099b17aff30d53f4fdcc70d8451764626a0e8efb1b790133fd438e77be88a1d5e213c4bb0b30aa12233ea65713a3aba3e6aa97c26fc691855d9a4e7794ce33b9a30829f0a4614fee2d5e12ece35aa686c6bbb011f1962a9209556c8c8fa4be7c6447cf7040e73a1544fe79dfc1d646fc8317af1fa7299bb3e2cd316903dc86ea734afae1f321f9da197639acb85e5d9845e1c30b41be55d6478ebd53a78fe4a6b6341167aa08544beb3a463e57410ae6644aa2b6d4023ac173050cf00bbbd2ca38da4fb582097864fe8fae2357e5d6601b823c31ee94b4daf3e29b6294d1d05c91fa1b699994112ef05f3ad1c989ecab82321c3471e3634b8ebab0557315721524f18059007988f94ce9a77d866160d5aad46b47859123f4c541eb842f3dd1bf25da3c62e5c0c002823f4cf0689dc59968b7527e4e3e4585dcc6071421821229fbf9cc0df079112646bc4c52f3f7ef75ca24bb2a70097180f4bead42356f1cecc2f44ea9ef5bb6f60ad587d1a32fb7ee87991f5d2b95f0b904e4ac9fc773998d460ceec21acca58fe6e028c05df1559a200ee96d9b674cc4136cc5136da83a943a997b535e5f0ca6c3c37adb8b2841a6b7bae03be176bab02285e2f64db5b7b462664437f785ea831df23eb0b80906a6408c36fde38fc23f7bee1d1e237ae34d9ddcc3a842c0e844d0288951f9b00c2a2fa0647d8fbeba8a2d2fbbd1e711ff062c43be8a8e2591f921018e1acbe031d7d420394deb3572af72b2ee75858e5df4ef34456a342473df275e4747355a3e193d827c9784e0bbfc5599a127c12c6912a3f34fcc0a53dddd090960458ffd0e95a25c805ae96c032b5af51ebe5915422bdef67644db04724722408faf9bba928d0ed02f70439a97b4b14b5f2904e2850efe07245743cae433ae91a2fd253fa1ad7113df9785c84b81f572091f1c5c4f022da33386c31077162c81e86bf2a331d05a672f9f5fc1769556db15caadda0a50c6f2f8c9cfba1e59926252f8da133d89d1e57e983dc047b619f5c9bc7481d8d45f340aa2b491ea9ca05bd9bf3ee4d59bdcb1f381e0543a64d020a07dd289f8b1f89c73cbb87b717391cc7e032876dc714ba0be4ea1e8e34470b6e05f06cc2b0dccbe4791e17a7686a0877a0d39777f0ff384bffecf5bfb4c8576b2083ea1620d772935fe5be4bcc826ccc55ca24a80ae7625af40cf3c71d93ab69b4c15ba9ff6dd5ca9e0b7bfb21febbb324383d426d027451018de7774b8a80567dfb66ec1c1f710ce00174fbed022977f5833cd49c6be93dfd9af412c80f5acbcfd74a41c44a3b07a387b04bfac9be95e44d9ce662feac50ea6f217aa56433b5072f1d57bda3de95e60611727e82c4ee30c93e2ea8107255025c98080979c891aba1dda4db7ed35fdac03413c5c64d22f17c642cb4839eda1b255463d19981137dceadf9bcf7530a113698aeaa1ea41b78490bf205af8151032225f7a447eb408f1521d7d6809a7185bd863519e24e528786092e204dcacb89f5367842135c903d1e6d0ad39ba00d53317e1351cbbe877e559c8a772268f55368b6c09282325daba796604f274c3b3b39593ad9c7035ab2fb577557db4d56fd6a27fef264fe236b35977c6072c75206f4d4939117a16021999a26f1170d92afbeee29b2339f4926abeb66e25f180e8abc0612f5652b7b78b24198dc7c6d22f2ea8babf252915e3c093b8675c889f4007db9191b105b66d73c4277c72ada0c39a7cd6a46f4f82112f77d8daffb9488302568cb0133a663736c629600456be2920866e4c067c5ae1929f1e8f31c3b5123d90add1572589a67172ec3fe527c81913c78f16ea092278bf6338";
-const FOUNDER_MLDSA_PUBLIC_HEX: &str = "cf78099b17aff30d53f4fdcc70d8451764626a0e8efb1b790133fd438e77be88a1d5e213c4bb0b30aa12233ea65713a3aba3e6aa97c26fc691855d9a4e7794ce33b9a30829f0a4614fee2d5e12ece35aa686c6bbb011f1962a9209556c8c8fa4be7c6447cf7040e73a1544fe79dfc1d646fc8317af1fa7299bb3e2cd316903dc86ea734afae1f321f9da197639acb85e5d9845e1c30b41be55d6478ebd53a78fe4a6b6341167aa08544beb3a463e57410ae6644aa2b6d4023ac173050cf00bbbd2ca38da4fb582097864fe8fae2357e5d6601b823c31ee94b4daf3e29b6294d1d05c91fa1b699994112ef05f3ad1c989ecab82321c3471e3634b8ebab0557315721524f18059007988f94ce9a77d866160d5aad46b47859123f4c541eb842f3dd1bf25da3c62e5c0c002823f4cf0689dc59968b7527e4e3e4585dcc6071421821229fbf9cc0df079112646bc4c52f3f7ef75ca24bb2a70097180f4bead42356f1cecc2f44ea9ef5bb6f60ad587d1a32fb7ee87991f5d2b95f0b904e4ac9fc773998d460ceec21acca58fe6e028c05df1559a200ee96d9b674cc4136cc5136da83a943a997b535e5f0ca6c3c37adb8b2841a6b7bae03be176bab02285e2f64db5b7b462664437f785ea831df23eb0b80906a6408c36fde38fc23f7bee1d1e237ae34d9ddcc3a842c0e844d0288951f9b00c2a2fa0647d8fbeba8a2d2fbbd1e711ff062c43be8a8e2591f921018e1acbe031d7d420394deb3572af72b2ee75858e5df4ef34456a342473df275e4747355a3e193d827c9784e0bbfc5599a127c12c6912a3f34fcc0a53dddd090960458ffd0e95a25c805ae96c032b5af51ebe5915422bdef67644db04724722408faf9bba928d0ed02f70439a97b4b14b5f2904e2850efe07245743cae433ae91a2fd253fa1ad7113df9785c84b81f572091f1c5c4f022da33386c31077162c81e86bf2a331d05a672f9f5fc1769556db15caadda0a50c6f2f8c9cfba1e59926252f8da133d89d1e57e983dc047b619f5c9bc7481d8d45f340aa2b491ea9ca05bd9bf3ee4d59bdcb1f381e0543a64d020a07dd289f8b1f89c73cbb87b717391cc7e032876dc714ba0be4ea1e8e34470b6e05f06cc2b0dccbe4791e17a7686a0877a0d39777f0ff384bffecf5bfb4c8576b2083ea1620d772935fe5be4bcc826ccc55ca24a80ae7625af40cf3c71d93ab69b4c15ba9ff6dd5ca9e0b7bfb21febbb324383d426d027451018de7774b8a80567dfb66ec1c1f710ce00174fbed022977f5833cd49c6be93dfd9af412c80f5acbcfd74a41c44a3b07a387b04bfac9be95e44d9ce662feac50ea6f217aa56433b5072f1d57bda3de95e60611727e82c4ee30c93e2ea8107255025c98080979c891aba1dda4db7ed35fdac03413c5c64d22f17c642cb4839eda1b255463d19981137dceadf9bcf7530a113698aeaa1ea41b78490bf205af8151032225f7a447eb408f1521d7d6809a7185bd863519e24e528786092e204dcacb89f5367842135c903d1e6d0ad39ba00d53317e1351cbbe877e559c8a772268f55368b6c09282325daba796604f274c3b3b39593ad9c7035ab2fb577557db4d56fd6a27fef264fe236b35977c6072c75206f4d4939117a16021999a26f1170d92afbeee29b2339f4926abeb66e25f180e8abc0612f5652b7b78b24198dc7c6d22f2ea8babf252915e3c093b8675c889f4007db9191b105b66d73c4277c72ada0c39a7cd6a46f4f82112f77d8daffb9488302568cb0133a663736c629600456be2920866e4c067c5ae1929f1e8f31c3b5123d90add1572589a67172ec3fe527c81913c78f16ea092278bf6338";
 
 const BASE_TAIL_REWARD: u64 = 50;
 const CAP_TO_MINT_RATIO: u64 = 10_000_000;
@@ -110,7 +113,7 @@ fn empty_block_interval_secs() -> u64 {
 
 #[cfg(not(test))]
 fn state_file_path() -> PathBuf {
-    PathBuf::from(std::env::var("METHALOX_STATE_FILE").unwrap_or_else(|_| "chain_state_v11.bin".into()))
+    PathBuf::from(std::env::var("METHALOX_STATE_FILE").unwrap_or_else(|_| "chain_state_v13.bin".into()))
 }
 
 /// Unit tests run in parallel threads and every produced/accepted block is persisted, so each
@@ -254,27 +257,6 @@ fn load_private_domain_authority_for(domain_id: &str) -> Result<(String, mldsa44
     Ok((public_key, secret))
 }
 
-fn cmd_keygen(path: &str) {
-    let (pk, sk) = mldsa44::keypair();
-    let addr = hex::encode(pk.as_bytes());
-    if let Err(e) = fs::write(path, sk.as_bytes()) {
-        eprintln!("Failed to write secret to {path}: {e}");
-        std::process::exit(1);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Err(e) = fs::set_permissions(path, fs::Permissions::from_mode(0o600)) {
-            eprintln!("Failed to secure secret file {path}: {e}");
-            std::process::exit(1);
-        }
-    }
-    println!("address={addr}");
-    println!("secret_file={path}");
-    println!("Set METHALOX_NODE_ADDRESS to address and METHALOX_VALIDATOR_SECRET_FILE to secret_file.");
-    println!("For a fresh chain as founder also set METHALOX_FOUNDER_ADDRESS to the same address.");
-}
-
 fn cmd_kem_keygen(path: &str) {
     let (secret_key, public_key) = MlKem768::generate_keypair();
     if let Err(e) = fs::write(path, secret_key.to_bytes().as_slice()) {
@@ -351,25 +333,145 @@ fn rpc_http_call(url: &str, method: &str, params: serde_json::Value) -> Result<s
     Ok(v.get("result").cloned().unwrap_or(serde_json::Value::Null))
 }
 
-/// Load an ML-DSA-44 secret for a CLI client command and prove it belongs to `address`
-/// (full ML-DSA-44 public key hex) by signing and verifying a fixed probe.
-fn load_client_signing_key(sk_path: &str, address: &str) -> Result<mldsa44::SecretKey, String> {
-    let bytes = fs::read(sk_path).map_err(|e| format!("read secret: {e}"))?;
-    let sk = mldsa44::SecretKey::from_bytes(&bytes).map_err(|e| format!("bad secret: {e:?}"))?;
-    let pk_bytes = hex::decode(address).map_err(|_| "address not hex".to_string())?;
-    let pk = mldsa44::PublicKey::from_bytes(&pk_bytes).map_err(|_| "address not ML-DSA pubkey".to_string())?;
-    let probe = mldsa44::detached_sign(b"METHALOX_VALIDATOR_PROBE_V1", &sk);
-    mldsa44::verify_detached_signature(&probe, b"METHALOX_VALIDATOR_PROBE_V1", &pk)
-        .map_err(|_| "secret does not match address".to_string())?;
-    Ok(sk)
+// ───────────────────────── Account files and client subcommands ─────────────────────────
+//
+// An account directory holds:
+//   account.pub   hex of the tagged public key (public; safe to share)
+//   mldsa44.sk    ML-DSA-44 secret (modes mldsa44 and dual)
+//   secp256k1.sk  32-byte secp256k1 secret — SOFTWARE TEST ACCOUNTS ONLY. With a hardware card
+//                 this file does not exist: the card holds the key and signs the digest.
+
+const ACCOUNT_PUBLIC_FILE: &str = "account.pub";
+const ACCOUNT_MLDSA_SECRET_FILE: &str = "mldsa44.sk";
+const ACCOUNT_SECP256K1_SECRET_FILE: &str = "secp256k1.sk";
+
+fn exit_with(message: String) -> ! {
+    eprintln!("{message}");
+    std::process::exit(1);
 }
 
-/// Sign `tx` with ML-DSA-44 over its bincode encoding with an empty signature field
-/// (the exact payload `validate_tx` verifies, which includes `chain_id`).
-fn sign_transaction(tx: &mut Transaction, sk: &mldsa44::SecretKey) -> Result<(), String> {
-    tx.signature.clear();
-    let msg = bincode::serialize(&*tx).map_err(|e| format!("serialize tx: {e}"))?;
-    tx.signature = mldsa44::detached_sign(&msg, sk).as_bytes().to_vec();
+fn write_secret_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path).map_err(|e| format!("create {}: {e}", path.display()))?;
+    file.write_all(bytes).map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+/// Prove an ML-DSA-44 secret belongs to `pk` (pqcrypto cannot derive the public key).
+fn mldsa_secret_matches(pk: &mldsa44::PublicKey, sk: &mldsa44::SecretKey) -> bool {
+    let probe = mldsa44::detached_sign(b"METHALOX_VALIDATOR_PROBE_V1", sk);
+    mldsa44::verify_detached_signature(&probe, b"METHALOX_VALIDATOR_PROBE_V1", pk).is_ok()
+}
+
+fn generate_secp256k1_secret() -> secp256k1::SecretKey {
+    loop {
+        let mut bytes = [0u8; 32];
+        OsRng.fill_bytes(&mut bytes);
+        if let Ok(sk) = secp256k1::SecretKey::from_slice(&bytes) {
+            return sk;
+        }
+    }
+}
+
+/// Load an account directory and check every secret present matches `account.pub`.
+fn load_account_dir(dir: &Path) -> Result<AccountSigner, String> {
+    let pub_hex = fs::read_to_string(dir.join(ACCOUNT_PUBLIC_FILE))
+        .map_err(|e| format!("read {}/{ACCOUNT_PUBLIC_FILE}: {e}", dir.display()))?;
+    let key = AccountKey::decode(&hex::decode(pub_hex.trim()).map_err(|_| "account.pub is not hex".to_string())?)?;
+    let mldsa_path = dir.join(ACCOUNT_MLDSA_SECRET_FILE);
+    let mldsa_secret = if key.scheme.has_mldsa() && mldsa_path.exists() {
+        let sk = mldsa44::SecretKey::from_bytes(&fs::read(&mldsa_path).map_err(|e| format!("read {}: {e}", mldsa_path.display()))?)
+            .map_err(|_| "invalid ML-DSA-44 secret file".to_string())?;
+        let pk = key.mldsa.as_ref().ok_or_else(|| "account has no ML-DSA-44 key".to_string())?;
+        if !mldsa_secret_matches(pk, &sk) {
+            return Err("mldsa44.sk does not match account.pub".into());
+        }
+        Some(sk)
+    } else {
+        None
+    };
+    let secp_path = dir.join(ACCOUNT_SECP256K1_SECRET_FILE);
+    let secp_secret = if key.scheme.has_secp256k1() && secp_path.exists() {
+        let sk = secp256k1::SecretKey::from_slice(&fs::read(&secp_path).map_err(|e| format!("read {}: {e}", secp_path.display()))?)
+            .map_err(|_| "invalid secp256k1 secret file".to_string())?;
+        if Some(secp256k1::PublicKey::from_secret_key(secp256k1::SECP256K1, &sk)) != key.secp {
+            return Err("secp256k1.sk does not match account.pub".into());
+        }
+        Some(sk)
+    } else {
+        None
+    };
+    Ok(AccountSigner { key, mldsa_secret, secp_secret })
+}
+
+/// `keygen <mldsa44|secp256k1|dual> <dir> [card_pubkey_hex]`
+/// Without `card_pubkey_hex` the secp256k1 part (modes secp256k1/dual) is generated in software
+/// and is for TESTS ONLY. With it, the 33-byte compressed key read from a hardware card is used
+/// and no secp256k1 secret is created.
+fn cmd_keygen(mode: &str, dir: &str, card_pubkey_hex: Option<&str>) -> Result<(), String> {
+    let scheme = SigningScheme::from_name(mode)?;
+    if card_pubkey_hex.is_some() && !scheme.has_secp256k1() {
+        return Err("a card public key only applies to the secp256k1 and dual modes".into());
+    }
+    let card_pubkey = card_pubkey_hex
+        .map(|h| hex::decode(h).map_err(|_| "card public key is not hex".to_string()).and_then(|b| parse_secp256k1_public_key(&b)))
+        .transpose()?;
+    let dir = PathBuf::from(dir);
+    if dir.join(ACCOUNT_PUBLIC_FILE).exists() {
+        return Err(format!("{} already contains an account; refusing to overwrite", dir.display()));
+    }
+    fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|e| format!("secure {}: {e}", dir.display()))?;
+    }
+    let mldsa = if scheme.has_mldsa() {
+        let (pk, sk) = mldsa44::keypair();
+        write_secret_file(&dir.join(ACCOUNT_MLDSA_SECRET_FILE), sk.as_bytes())?;
+        Some(pk)
+    } else {
+        None
+    };
+    let secp = if scheme.has_secp256k1() {
+        Some(match card_pubkey {
+            Some(card) => card,
+            None => {
+                let sk = generate_secp256k1_secret();
+                write_secret_file(&dir.join(ACCOUNT_SECP256K1_SECRET_FILE), &sk.secret_bytes())?;
+                secp256k1::PublicKey::from_secret_key(secp256k1::SECP256K1, &sk)
+            }
+        })
+    } else {
+        None
+    };
+    let key = AccountKey::from_parts(scheme, mldsa, secp)?;
+    fs::write(dir.join(ACCOUNT_PUBLIC_FILE), format!("{}\n", hex::encode(key.encode())))
+        .map_err(|e| format!("write account.pub: {e}"))?;
+    println!("mode={}", scheme.name());
+    println!("address={}", key.address());
+    println!("account_dir={}", dir.display());
+    if let Some(pk) = &key.mldsa {
+        println!("mldsa44_public_key={}", hex::encode(pk.as_bytes()));
+    }
+    if let Some(pk) = &key.secp {
+        println!("secp256k1_public_key={}", hex::encode(pk.serialize()));
+    }
+    println!("quantum_safe={}", scheme.is_quantum_safe());
+    if scheme == SigningScheme::Secp256k1 {
+        println!("WARNING: secp256k1-only accounts are NOT quantum-safe.");
+    }
+    if scheme.has_secp256k1() && card_pubkey_hex.is_none() {
+        println!("WARNING: the secp256k1 key was generated in software and is for TESTS ONLY; use a hardware card public key in production.");
+    }
+    if scheme == SigningScheme::MlDsa44 {
+        println!("Validator: METHALOX_NODE_ADDRESS=<mldsa44_public_key> METHALOX_VALIDATOR_SECRET_FILE={}/{ACCOUNT_MLDSA_SECRET_FILE}", dir.display());
+    }
     Ok(())
 }
 
@@ -386,87 +488,163 @@ fn fetch_xsx_nonce(rpc: &str, address: &str) -> Result<u64, String> {
     Ok(bal.get("nonce").and_then(|v| v.as_u64()).unwrap_or(0))
 }
 
-fn new_xsx_transaction(from: &str, to: &str, amount: u64, kind: TransactionKind, nonce: u64) -> Transaction {
-    Transaction {
-        from: from.to_string(),
-        to: to.to_string(),
-        amount,
-        kind,
-        signature: Vec::new(),
-        timestamp: now_secs(),
-        nonce,
-        commitment: String::new(),
-        blinding_factor: 0,
-        asset: "XSX".into(),
-        chain_id: CHAIN_ID.into(),
-    }
-}
-
-fn exit_with(message: String) -> ! {
-    eprintln!("{message}");
-    std::process::exit(1);
-}
-
-/// `transfer` / `stake` client subcommands: sign one XSX transaction with the account's
-/// ML-DSA-44 key and submit it. A Stake debits `amount` and registers the sender as validator.
-fn cmd_send(rpc: &str, sk_path: &str, from: &str, action: SendAction, amount: u64) {
-    let sk = load_client_signing_key(sk_path, from).unwrap_or_else(|e| exit_with(e));
-    let nonce = fetch_xsx_nonce(rpc, from)
-        .unwrap_or_else(|e| exit_with(format!("get_balance: {e}")))
-        .checked_add(1)
-        .unwrap_or_else(|| exit_with("nonce overflow".into()));
-    let (to, kind) = match action {
-        SendAction::Transfer { to } => (to, TransactionKind::Transfer),
-        SendAction::Stake => (from.to_string(), TransactionKind::Stake { amount, vrf_pubkey: Vec::new() }),
-    };
-    let mut tx = new_xsx_transaction(from, &to, amount, kind, nonce);
-    sign_transaction(&mut tx, &sk).unwrap_or_else(|e| exit_with(e));
-    match submit_signed_tx(rpc, &tx) {
-        Ok(_) => println!("submitted nonce={nonce} amount={amount} from={} to={}", short(from), short(&to)),
-        Err(e) => exit_with(format!("rejected: {e}")),
-    }
-}
-
 enum SendAction {
     Transfer { to: String },
     Stake,
 }
 
-fn cmd_loadgen(rpc: &str, sk_path: &str, address: &str, count: u64, amount: u64) {
-    let sk = load_client_signing_key(sk_path, address).unwrap_or_else(|e| exit_with(e));
-    let mut nonce = fetch_xsx_nonce(rpc, address).unwrap_or_else(|e| exit_with(format!("get_balance: {e}")));
-    println!("loadgen start address={} nonce={nonce} count={count} amount={amount}", short(address));
+fn build_send_tx(rpc: &str, signer: &AccountSigner, action: SendAction, amount: u64) -> Result<Transaction, String> {
+    let address = signer.key.address();
+    let nonce = fetch_xsx_nonce(rpc, &address)
+        .map_err(|e| format!("get_balance: {e}"))?
+        .checked_add(1)
+        .ok_or_else(|| "nonce overflow".to_string())?;
+    let (to, kind) = match action {
+        SendAction::Transfer { to } => (to, TransactionKind::Transfer),
+        SendAction::Stake => (address, TransactionKind::Stake { amount, vrf_pubkey: Vec::new() }),
+    };
+    Ok(new_xsx_transaction(&signer.key, &to, amount, kind, nonce))
+}
 
+/// `transfer` / `stake`: build, sign with the account's local keys, submit.
+fn cmd_send(rpc: &str, account_dir: &str, action: SendAction, amount: u64) -> Result<(), String> {
+    let signer = load_account_dir(Path::new(account_dir))?;
+    let mut tx = build_send_tx(rpc, &signer, action, amount)?;
+    sign_transaction(&mut tx, &signer, None)?;
+    submit_signed_tx(rpc, &tx).map_err(|e| format!("rejected: {e}"))?;
+    println!("submitted mode={} nonce={} amount={amount} from={} to={}", signer.key.scheme.name(), tx.nonce, short(&tx.from), short(&tx.to));
+    Ok(())
+}
+
+/// `prepare-tx <rpc> <account_dir> <to> <amount> <tx_file>`: write an unsigned transfer and
+/// print the 32-byte digest a hardware card must sign (secp256k1 / dual modes).
+fn cmd_prepare_tx(rpc: &str, account_dir: &str, to: &str, amount: u64, tx_file: &str) -> Result<(), String> {
+    let signer = load_account_dir(Path::new(account_dir))?;
+    let tx = build_send_tx(rpc, &signer, SendAction::Transfer { to: to.to_string() }, amount)?;
+    let raw = bincode::serialize(&tx).map_err(|e| format!("serialize tx: {e}"))?;
+    fs::write(tx_file, hex::encode(raw)).map_err(|e| format!("write {tx_file}: {e}"))?;
+    let signing_bytes = tx_signing_bytes(CHAIN_ID, &tx)?;
+    println!("unsigned_tx_file={tx_file}");
+    println!("mode={}", signer.key.scheme.name());
+    if signer.key.scheme.has_secp256k1() {
+        println!("secp256k1_digest={}", hex::encode(secp256k1_tx_digest(&signing_bytes)));
+        println!("Sign secp256k1_digest on the card (raw ECDSA over this 32-byte digest, low-S, compact r||s) and pass the 64-byte signature hex to submit-tx.");
+    }
+    Ok(())
+}
+
+/// `submit-tx <rpc> <account_dir> <tx_file> [secp256k1_signature_hex]`
+fn cmd_submit_tx(rpc: &str, account_dir: &str, tx_file: &str, secp_signature_hex: Option<&str>) -> Result<(), String> {
+    let signer = load_account_dir(Path::new(account_dir))?;
+    let raw = hex::decode(fs::read_to_string(tx_file).map_err(|e| format!("read {tx_file}: {e}"))?.trim())
+        .map_err(|_| "tx file is not hex".to_string())?;
+    let mut tx: Transaction = bincode::deserialize(&raw).map_err(|e| format!("tx file: {e}"))?;
+    let external = secp_signature_hex
+        .map(|h| hex::decode(h).map_err(|_| "secp256k1 signature is not hex".to_string()))
+        .transpose()?;
+    sign_transaction(&mut tx, &signer, external.as_deref())?;
+    submit_signed_tx(rpc, &tx).map_err(|e| format!("rejected: {e}"))?;
+    println!("submitted mode={} nonce={} amount={} from={} to={}", signer.key.scheme.name(), tx.nonce, tx.amount, short(&tx.from), short(&tx.to));
+    Ok(())
+}
+
+/// `card-sign-test <secp256k1.sk> <digest_hex>`: TEST-ONLY software stand-in for a hardware
+/// card, so the prepare-tx / submit-tx path can be exercised end to end.
+fn cmd_card_sign_test(secret_file: &str, digest_hex: &str) -> Result<(), String> {
+    let sk = secp256k1::SecretKey::from_slice(&fs::read(secret_file).map_err(|e| format!("read {secret_file}: {e}"))?)
+        .map_err(|_| "invalid secp256k1 secret".to_string())?;
+    let digest: [u8; 32] = hex::decode(digest_hex).ok().and_then(|d| d.try_into().ok())
+        .ok_or_else(|| "digest must be 32 bytes hex".to_string())?;
+    let sig = secp256k1::SECP256K1.sign_ecdsa(&secp256k1::Message::from_digest(digest), &sk);
+    println!("{}", hex::encode(sig.serialize_compact()));
+    Ok(())
+}
+
+/// Signing tuple of a [`PrivateTransferRequest`] as produced by `PrivateTransferRequest::signing_bytes`.
+type PrivateRequestSigningTuple = (String, String, String, String, String, u64, u64, u64, String, Vec<String>);
+
+/// Sign a private-domain transfer payload (from `private_domain_transfer_signing_payload`) with a
+/// participant ML-DSA-44 key. The payload must decode canonically as a private transfer request,
+/// so this tool can never be used to sign a public transaction, block, or anything else.
+fn private_request_signature(sk: &mldsa44::SecretKey, payload: &[u8]) -> Result<(PrivateRequestSigningTuple, Vec<u8>), String> {
+    let request: PrivateRequestSigningTuple = bincode::deserialize(payload)
+        .map_err(|_| "payload is not a private transfer signing payload".to_string())?;
+    if request.0 != PRIVATE_REQUEST_PROTOCOL_VERSION {
+        return Err("payload is not a methalox-private-request-v1 payload".into());
+    }
+    if bincode::serialize(&request).map_err(|e| e.to_string())? != payload {
+        return Err("payload is not canonical (trailing or re-encoded bytes)".into());
+    }
+    Ok((request, mldsa44::detached_sign(payload, sk).as_bytes().to_vec()))
+}
+
+/// `private-sign <participant mldsa44.sk> <payload_hex>`: show what is being signed, then print
+/// the raw ML-DSA-44 signature hex for `private_domain_submit_transfer`.
+fn cmd_private_sign(secret_file: &str, payload_hex: &str) -> Result<(), String> {
+    let sk = mldsa44::SecretKey::from_bytes(&fs::read(secret_file).map_err(|e| format!("read {secret_file}: {e}"))?)
+        .map_err(|_| "invalid ML-DSA-44 secret file".to_string())?;
+    let payload = hex::decode(payload_hex.trim()).map_err(|_| "payload is not hex".to_string())?;
+    let (r, signature) = private_request_signature(&sk, &payload)?;
+    eprintln!("signing private transfer: domain={} from={} to={} asset={} amount={} nonce={} readers={:?}", r.1, r.2, r.3, r.4, r.5, r.6, r.9);
+    println!("{}", hex::encode(signature));
+    Ok(())
+}
+
+/// `loadgen`: sign and submit up to `count` self-transfers back to back, optionally stopping
+/// after `max_secs`. Prints the accepted rate and the average serialized transaction size.
+fn cmd_loadgen(rpc: &str, account_dir: &str, count: u64, amount: u64, max_secs: Option<u64>) -> Result<(), String> {
+    let signer = load_account_dir(Path::new(account_dir))?;
+    let address = signer.key.address();
+    let mut nonce = fetch_xsx_nonce(rpc, &address).map_err(|e| format!("get_balance: {e}"))?;
+    println!("loadgen start mode={} address={} nonce={nonce} count={count} amount={amount} max_secs={max_secs:?}", signer.key.scheme.name(), short(&address));
+
+    let started = std::time::Instant::now();
     let mut submitted = 0u64;
     let mut rejected = 0u64;
+    let mut accepted_bytes = 0u64;
+    let mut consecutive_rejects = 0u32;
+    const LOADGEN_MAX_CONSECUTIVE_REJECTS: u32 = 20;
     for i in 0..count {
+        if max_secs.is_some_and(|limit| started.elapsed().as_secs() >= limit) {
+            break;
+        }
         nonce = match nonce.checked_add(1) {
             Some(next) => next,
             None => { eprintln!("nonce overflow; stopping loadgen"); break; }
         };
-        let mut tx = new_xsx_transaction(address, address, amount, TransactionKind::Transfer, nonce);
-        if let Err(e) = sign_transaction(&mut tx, &sk) {
-            exit_with(e);
-        }
+        let mut tx = new_xsx_transaction(&signer.key, &address, amount, TransactionKind::Transfer, nonce);
+        sign_transaction(&mut tx, &signer, None)?;
+        let size = bincode::serialized_size(&tx).map_err(|e| format!("serialize tx: {e}"))?;
         match submit_signed_tx(rpc, &tx) {
             Ok(_) => {
                 submitted += 1;
+                consecutive_rejects = 0;
+                accepted_bytes += size;
                 if i < 3 || i + 1 == count {
                     println!("submitted #{}/{} nonce={nonce}", i + 1, count);
                 }
             }
             Err(e) => {
+                // Back-pressure (e.g. mempool full): keep the same nonce, back off, and give up
+                // after repeated consecutive rejections instead of re-submitting pending nonces.
                 rejected += 1;
+                consecutive_rejects += 1;
                 eprintln!("reject #{}/{} nonce={nonce}: {e}", i + 1, count);
-                // best-effort: refresh nonce from node
-                if let Ok(n) = fetch_xsx_nonce(rpc, address) {
-                    nonce = n;
+                if consecutive_rejects >= LOADGEN_MAX_CONSECUTIVE_REJECTS {
+                    eprintln!("loadgen: {consecutive_rejects} consecutive rejections; stopping");
+                    break;
                 }
+                nonce -= 1;
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                continue;
             }
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    println!("loadgen done submitted={submitted} rejected={rejected}");
+    let elapsed = started.elapsed().as_secs_f64();
+    let tps = if elapsed > 0.0 { submitted as f64 / elapsed } else { 0.0 };
+    let avg = accepted_bytes.checked_div(submitted).unwrap_or(0);
+    println!("loadgen done submitted={submitted} rejected={rejected} elapsed_secs={elapsed:.2} accepted_tps={tps:.2} avg_tx_bytes={avg}");
+    Ok(())
 }
 
 
@@ -535,20 +713,24 @@ enum TransactionKind {
     AnchorPrivate { anchor: PublicSettlementAnchor },
 }
 
+/// Field order is part of the wire and signing format (bincode) — do not reorder.
+/// The chain ID is not a field: it is bound into the signing bytes (`tx_signing_bytes`).
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct Transaction {
+    /// Account address: hex(SHA-256(ADDRESS_DOMAIN ‖ public_key)).
     from: String,
+    /// Tagged account public key (scheme tag ‖ key parts), see `AccountKey`.
+    public_key: Vec<u8>,
     to: String,
     amount: u64,
     kind: TransactionKind,
+    /// Tagged signature (same scheme tag ‖ signature parts) over `tx_signing_bytes`.
     signature: Vec<u8>,
     timestamp: u64,
     nonce: u64,
     commitment: String,
     blinding_factor: u64,
     asset: String,
-    /// Bound into the signed payload — rejects cross-chain replay
-    chain_id: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -558,12 +740,362 @@ struct Block {
     transactions: Vec<Transaction>,
     prev_hash: String,
     hash: String,
-    /// ML-DSA-44 detached signature over `hash` (hex string as UTF-8 bytes), by validator key
+    /// ML-DSA-44 signature over BLOCK_SIGNING_DOMAIN ‖ chain id ‖ `hash`, by the validator key
     validator_signature: Vec<u8>,
     validator: String,
     fees_collected: BTreeMap<String, u64>,
     vrf_proof: Vec<u8>,
     vrf_output: Vec<u8>,
+}
+
+// ───────────────────────── Account signing schemes (v13.5) ─────────────────────────
+//
+// Every account chooses one signing mode, fixed by a 1-byte scheme tag at the front of both
+// `Transaction::public_key` and `Transaction::signature`:
+//
+//   tag  mode                      public_key (exact length)             signature (exact length)
+//   0x01 ML-DSA-44 only (default)  0x01 ‖ ML-DSA-44 pk (1312) = 1313 B   0x01 ‖ ML-DSA-44 sig (2420) = 2421 B
+//   0x02 secp256k1 card only       0x02 ‖ compressed secp pk (33) = 34 B 0x02 ‖ compact r‖s low-S (64) = 65 B
+//   0x03 dual (both required)      0x03 ‖ ML-DSA pk ‖ secp pk = 1346 B   0x03 ‖ ML-DSA sig ‖ secp sig = 2485 B
+//
+// Lengths are exact (no trailing bytes), the signature tag must equal the key tag, and the
+// address is hex(SHA-256(ADDRESS_DOMAIN ‖ public_key)), so it commits to the mode and to every
+// key: the same address can never be claimed under another mode or with a different key part.
+// Mode 0x02 is NOT quantum-safe (a quantum attacker who learns the secp256k1 pubkey can forge).
+
+/// Prefix of the transaction signing bytes; the chain ID follows as u64-LE length ‖ bytes.
+const TX_SIGNING_DOMAIN: &[u8] = b"METHALOX-TX-V13\0";
+/// secp256k1 signs SHA-256(SECP256K1_TX_DIGEST_DOMAIN ‖ signing bytes), never the raw bytes.
+const SECP256K1_TX_DIGEST_DOMAIN: &[u8] = b"METHALOX-TX-SECP256K1-V13\0";
+/// Address derivation domain.
+const ADDRESS_DOMAIN: &[u8] = b"METHALOX-ADDR-V13\0";
+
+const MLDSA44_PUBLIC_KEY_BYTES: usize = 1312;
+const MLDSA44_SIGNATURE_BYTES: usize = 2420;
+const SECP256K1_PUBLIC_KEY_BYTES: usize = 33;
+const SECP256K1_SIGNATURE_BYTES: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SigningScheme {
+    /// ML-DSA-44 only — quantum-resistant primary scheme (default).
+    MlDsa44,
+    /// secp256k1 hardware card only — NOT quantum-safe.
+    Secp256k1,
+    /// secp256k1 card AND ML-DSA-44, both required over the same signing bytes.
+    Dual,
+}
+
+impl SigningScheme {
+    const fn tag(self) -> u8 {
+        match self {
+            SigningScheme::MlDsa44 => 0x01,
+            SigningScheme::Secp256k1 => 0x02,
+            SigningScheme::Dual => 0x03,
+        }
+    }
+
+    fn from_tag(tag: u8) -> Result<Self, String> {
+        match tag {
+            0x01 => Ok(SigningScheme::MlDsa44),
+            0x02 => Ok(SigningScheme::Secp256k1),
+            0x03 => Ok(SigningScheme::Dual),
+            other => Err(format!("unknown signing scheme tag 0x{other:02x}")),
+        }
+    }
+
+    fn from_name(name: &str) -> Result<Self, String> {
+        match name {
+            "mldsa44" | "mldsa" => Ok(SigningScheme::MlDsa44),
+            "secp256k1" => Ok(SigningScheme::Secp256k1),
+            "dual" => Ok(SigningScheme::Dual),
+            other => Err(format!("unknown signing mode {other:?} (use mldsa44, secp256k1 or dual)")),
+        }
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            SigningScheme::MlDsa44 => "mldsa44",
+            SigningScheme::Secp256k1 => "secp256k1",
+            SigningScheme::Dual => "dual",
+        }
+    }
+
+    const fn has_mldsa(self) -> bool {
+        matches!(self, SigningScheme::MlDsa44 | SigningScheme::Dual)
+    }
+
+    const fn has_secp256k1(self) -> bool {
+        matches!(self, SigningScheme::Secp256k1 | SigningScheme::Dual)
+    }
+
+    const fn is_quantum_safe(self) -> bool {
+        self.has_mldsa()
+    }
+
+    /// Exact encoded public-key length, tag included.
+    const fn public_key_len(self) -> usize {
+        1 + if self.has_mldsa() { MLDSA44_PUBLIC_KEY_BYTES } else { 0 }
+            + if self.has_secp256k1() { SECP256K1_PUBLIC_KEY_BYTES } else { 0 }
+    }
+
+    /// Exact encoded signature length, tag included.
+    const fn signature_len(self) -> usize {
+        1 + if self.has_mldsa() { MLDSA44_SIGNATURE_BYTES } else { 0 }
+            + if self.has_secp256k1() { SECP256K1_SIGNATURE_BYTES } else { 0 }
+    }
+}
+
+/// A decoded, validated account public key.
+#[derive(Clone, Copy)]
+struct AccountKey {
+    scheme: SigningScheme,
+    mldsa: Option<mldsa44::PublicKey>,
+    secp: Option<secp256k1::PublicKey>,
+}
+
+impl AccountKey {
+    fn mldsa44(pk: mldsa44::PublicKey) -> Self {
+        AccountKey { scheme: SigningScheme::MlDsa44, mldsa: Some(pk), secp: None }
+    }
+
+    /// Assemble a key from parts; the parts present must be exactly those the scheme requires.
+    fn from_parts(scheme: SigningScheme, mldsa: Option<mldsa44::PublicKey>, secp: Option<secp256k1::PublicKey>) -> Result<Self, String> {
+        if scheme.has_mldsa() != mldsa.is_some() || scheme.has_secp256k1() != secp.is_some() {
+            return Err(format!("key parts do not match the {} scheme", scheme.name()));
+        }
+        Ok(AccountKey { scheme, mldsa, secp })
+    }
+
+    /// Strict decoder: known tag, exact total length, canonical key encodings.
+    fn decode(bytes: &[u8]) -> Result<Self, String> {
+        let (&tag, body) = bytes.split_first().ok_or_else(|| "empty public key".to_string())?;
+        let scheme = SigningScheme::from_tag(tag)?;
+        if bytes.len() != scheme.public_key_len() {
+            return Err(format!(
+                "{} public key must be exactly {} bytes including the tag, got {}",
+                scheme.name(), scheme.public_key_len(), bytes.len()
+            ));
+        }
+        let (mldsa_bytes, secp_bytes) = body.split_at(if scheme.has_mldsa() { MLDSA44_PUBLIC_KEY_BYTES } else { 0 });
+        let mldsa = if scheme.has_mldsa() {
+            Some(mldsa44::PublicKey::from_bytes(mldsa_bytes).map_err(|_| "invalid ML-DSA-44 public key".to_string())?)
+        } else {
+            None
+        };
+        let secp = if scheme.has_secp256k1() {
+            Some(parse_secp256k1_public_key(secp_bytes)?)
+        } else {
+            None
+        };
+        Self::from_parts(scheme, mldsa, secp)
+    }
+
+    fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.scheme.public_key_len());
+        out.push(self.scheme.tag());
+        if let Some(pk) = &self.mldsa {
+            out.extend_from_slice(pk.as_bytes());
+        }
+        if let Some(pk) = &self.secp {
+            out.extend_from_slice(&pk.serialize());
+        }
+        out
+    }
+
+    fn address(&self) -> String {
+        account_address(&self.encode())
+    }
+}
+
+/// Compressed (33-byte, 0x02/0x03 prefix) secp256k1 public key only.
+fn parse_secp256k1_public_key(bytes: &[u8]) -> Result<secp256k1::PublicKey, String> {
+    if bytes.len() != SECP256K1_PUBLIC_KEY_BYTES || !matches!(bytes[0], 0x02 | 0x03) {
+        return Err("secp256k1 public key must be 33-byte compressed".into());
+    }
+    secp256k1::PublicKey::from_slice(bytes).map_err(|_| "invalid secp256k1 public key".to_string())
+}
+
+/// Account address: hex(SHA-256(ADDRESS_DOMAIN ‖ tagged public key)).
+fn account_address(encoded_public_key: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(ADDRESS_DOMAIN);
+    hasher.update(encoded_public_key);
+    hex::encode(hasher.finalize())
+}
+
+/// Transaction signing bytes, identical for every mode:
+///   TX_SIGNING_DOMAIN ‖ u64le(len(chain_id)) ‖ chain_id ‖ bincode(tx with `signature` = [])
+/// The chain ID lives only here (not in the struct), so a tx signed for another chain never verifies.
+fn tx_signing_bytes(chain_id: &str, tx: &Transaction) -> Result<Vec<u8>, String> {
+    let mut unsigned = tx.clone();
+    unsigned.signature = Vec::new();
+    let body = bincode::serialize(&unsigned).map_err(|e| format!("transaction serialization failed: {e}"))?;
+    let mut out = Vec::with_capacity(TX_SIGNING_DOMAIN.len() + 8 + chain_id.len() + body.len());
+    out.extend_from_slice(TX_SIGNING_DOMAIN);
+    out.extend_from_slice(&(chain_id.len() as u64).to_le_bytes());
+    out.extend_from_slice(chain_id.as_bytes());
+    out.extend_from_slice(&body);
+    Ok(out)
+}
+
+/// The 32-byte digest a secp256k1 key (software or hardware card) signs for a transaction.
+fn secp256k1_tx_digest(signing_bytes: &[u8]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(SECP256K1_TX_DIGEST_DOMAIN);
+    hasher.update(signing_bytes);
+    hasher.finalize().into()
+}
+
+/// Strict ECDSA check: 64-byte compact r‖s, low-S only (high-S twins are rejected, not
+/// normalised), over the domain-separated digest.
+fn verify_secp256k1_part(pk: &secp256k1::PublicKey, sig: &[u8], signing_bytes: &[u8]) -> Result<(), String> {
+    if sig.len() != SECP256K1_SIGNATURE_BYTES {
+        return Err("secp256k1 signature must be 64-byte compact r||s".into());
+    }
+    let signature = secp256k1::ecdsa::Signature::from_compact(sig)
+        .map_err(|_| "invalid secp256k1 signature encoding".to_string())?;
+    let mut normalized = signature;
+    normalized.normalize_s();
+    if normalized != signature {
+        return Err("high-S secp256k1 signature rejected (low-S required)".into());
+    }
+    let message = secp256k1::Message::from_digest(secp256k1_tx_digest(signing_bytes));
+    secp256k1::SECP256K1
+        .verify_ecdsa(&message, &signature, pk)
+        .map_err(|_| "invalid secp256k1 signature".to_string())
+}
+
+fn verify_mldsa_part(pk: &mldsa44::PublicKey, sig: &[u8], signing_bytes: &[u8]) -> Result<(), String> {
+    let signature = mldsa44::DetachedSignature::from_bytes(sig)
+        .map_err(|_| "invalid ML-DSA-44 signature encoding".to_string())?;
+    mldsa44::verify_detached_signature(&signature, signing_bytes, pk)
+        .map_err(|_| "invalid ML-DSA-44 signature".to_string())
+}
+
+/// Verify a tagged account signature. Every part the mode requires must be present and valid.
+fn verify_account_signature(key: &AccountKey, signature: &[u8], signing_bytes: &[u8]) -> Result<(), String> {
+    let (&tag, body) = signature.split_first().ok_or_else(|| "missing signature".to_string())?;
+    if SigningScheme::from_tag(tag)? != key.scheme {
+        return Err("signature scheme tag does not match the account key scheme".into());
+    }
+    if signature.len() != key.scheme.signature_len() {
+        return Err(format!(
+            "{} signature must be exactly {} bytes including the tag, got {}",
+            key.scheme.name(), key.scheme.signature_len(), signature.len()
+        ));
+    }
+    let (mldsa_sig, secp_sig) = body.split_at(if key.scheme.has_mldsa() { MLDSA44_SIGNATURE_BYTES } else { 0 });
+    if let Some(pk) = &key.mldsa {
+        verify_mldsa_part(pk, mldsa_sig, signing_bytes)?;
+    }
+    if let Some(pk) = &key.secp {
+        verify_secp256k1_part(pk, secp_sig, signing_bytes)?;
+    }
+    Ok(())
+}
+
+/// Stateless authorization of a transaction: strict key decode, address binding, signature(s)
+/// over the chain-bound signing bytes, and the per-kind shape rules. Returns the sender key.
+fn verify_tx_stateless(tx: &Transaction) -> Result<AccountKey, String> {
+    let key = AccountKey::decode(&tx.public_key)?;
+    if key.address() != tx.from {
+        return Err("from address does not match public_key (address commits to the mode and all keys)".into());
+    }
+    let signing_bytes = tx_signing_bytes(CHAIN_ID, tx)?;
+    verify_account_signature(&key, &tx.signature, &signing_bytes)?;
+    match &tx.kind {
+        TransactionKind::Stake { amount, .. } => {
+            if key.scheme != SigningScheme::MlDsa44 {
+                return Err("only ML-DSA-44 accounts can stake: validator and block signing are ML-DSA-44 only".into());
+            }
+            if *amount == 0 || *amount != tx.amount {
+                return Err("Stake amount must equal the transaction debit".into());
+            }
+        }
+        TransactionKind::AnchorPrivate { anchor } => {
+            if !valid_public_anchor(anchor) || tx.amount != 0 || tx.asset != "PRIVATE_ANCHOR" || tx.to != anchor.domain_id {
+                return Err("invalid private settlement anchor transaction shape".into());
+            }
+        }
+        TransactionKind::Transfer => {}
+    }
+    Ok(key)
+}
+
+/// (validator id, ML-DSA-44 public key hex) registered by a verified Stake transaction.
+fn stake_registration(tx: &Transaction) -> Option<(String, String)> {
+    let key = AccountKey::decode(&tx.public_key).ok()?;
+    match (key.scheme, key.mldsa) {
+        (SigningScheme::MlDsa44, Some(pk)) => Some((tx.from.clone(), hex::encode(pk.as_bytes()))),
+        _ => None,
+    }
+}
+
+/// Client-side signer for one account. A secp256k1 secret is present only for software (test)
+/// accounts; with a hardware card the 64-byte signature over `secp256k1_tx_digest` is supplied
+/// externally and the card's private key never touches this machine.
+struct AccountSigner {
+    key: AccountKey,
+    mldsa_secret: Option<mldsa44::SecretKey>,
+    secp_secret: Option<secp256k1::SecretKey>,
+}
+
+impl AccountSigner {
+    fn sign(&self, signing_bytes: &[u8], external_secp_signature: Option<&[u8]>) -> Result<Vec<u8>, String> {
+        let mut out = Vec::with_capacity(self.key.scheme.signature_len());
+        out.push(self.key.scheme.tag());
+        if self.key.scheme.has_mldsa() {
+            let sk = self.mldsa_secret.as_ref()
+                .ok_or_else(|| "ML-DSA-44 secret (mldsa44.sk) is required for this account".to_string())?;
+            out.extend_from_slice(mldsa44::detached_sign(signing_bytes, sk).as_bytes());
+        }
+        if self.key.scheme.has_secp256k1() {
+            match (external_secp_signature, &self.secp_secret) {
+                (Some(sig), _) => out.extend_from_slice(sig),
+                (None, Some(sk)) => {
+                    let message = secp256k1::Message::from_digest(secp256k1_tx_digest(signing_bytes));
+                    out.extend_from_slice(&secp256k1::SECP256K1.sign_ecdsa(&message, sk).serialize_compact());
+                }
+                (None, None) => {
+                    return Err("secp256k1 signature required: this account's secp256k1 key is on a hardware card (use prepare-tx / submit-tx)".into())
+                }
+            }
+        }
+        // Never hand out a signature the node would reject.
+        verify_account_signature(&self.key, &out, signing_bytes)?;
+        Ok(out)
+    }
+}
+
+/// Fill in `public_key` checks and the tagged signature for `tx`.
+fn sign_transaction(tx: &mut Transaction, signer: &AccountSigner, external_secp_signature: Option<&[u8]>) -> Result<(), String> {
+    if tx.public_key != signer.key.encode() || tx.from != signer.key.address() {
+        return Err("transaction sender does not match the signing account".into());
+    }
+    tx.signature.clear();
+    let signing_bytes = tx_signing_bytes(CHAIN_ID, tx)?;
+    tx.signature = signer.sign(&signing_bytes, external_secp_signature)?;
+    Ok(())
+}
+
+fn new_account_transaction(key: &AccountKey, to: &str, amount: u64, kind: TransactionKind, asset: &str, nonce: u64) -> Transaction {
+    Transaction {
+        from: key.address(),
+        public_key: key.encode(),
+        to: to.to_string(),
+        amount,
+        kind,
+        signature: Vec::new(),
+        timestamp: now_secs(),
+        nonce,
+        commitment: String::new(),
+        blinding_factor: 0,
+        asset: asset.to_string(),
+    }
+}
+
+fn new_xsx_transaction(key: &AccountKey, to: &str, amount: u64, kind: TransactionKind, nonce: u64) -> Transaction {
+    new_account_transaction(key, to, amount, kind, "XSX", nonce)
 }
 
 
@@ -578,27 +1110,22 @@ fn sign_private_anchor_transaction(
     if !valid_public_anchor(&anchor) {
         return Err("invalid private settlement anchor".into());
     }
-    let mut tx = Transaction {
-        from: signer_pubkey_hex.to_string(),
-        to: anchor.domain_id.clone(),
-        amount: 0,
-        kind: TransactionKind::AnchorPrivate { anchor },
-        signature: Vec::new(),
-        timestamp: now_secs(),
-        nonce,
-        commitment: String::new(),
-        blinding_factor: 0,
-        asset: "PRIVATE_ANCHOR".to_string(),
-        chain_id: CHAIN_ID.to_string(),
-    };
-    let message = bincode::serialize(&tx).map_err(|e| format!("anchor transaction serialization failed: {e}"))?;
-    tx.signature = mldsa44::detached_sign(&message, secret_key).as_bytes().to_vec();
+    let pk = hex::decode(signer_pubkey_hex).ok()
+        .and_then(|bytes| mldsa44::PublicKey::from_bytes(&bytes).ok())
+        .ok_or_else(|| "anchor signer is not an ML-DSA-44 public key".to_string())?;
+    let signer = AccountSigner { key: AccountKey::mldsa44(pk), mldsa_secret: Some(*secret_key), secp_secret: None };
+    let to = anchor.domain_id.clone();
+    let mut tx = new_account_transaction(&signer.key, &to, 0, TransactionKind::AnchorPrivate { anchor }, "PRIVATE_ANCHOR", nonce);
+    sign_transaction(&mut tx, &signer, None)?;
     Ok(tx)
 }
 
+/// Validator ID = account address of the validator's ML-DSA-44-only account (mode 0x01).
+/// Validators are always ML-DSA-44 accounts, so the ID is also where rewards are paid.
 fn validator_id_from_pubkey_hex(pubkey_hex: &str) -> String {
-    let bytes = hex::decode(pubkey_hex).unwrap_or_default();
-    hex::encode(Sha256::digest(&bytes))
+    let mut encoded = vec![SigningScheme::MlDsa44.tag()];
+    encoded.extend(hex::decode(pubkey_hex).unwrap_or_default());
+    account_address(&encoded)
 }
 
 fn genesis_fp_from_hash(genesis_hash: &str) -> String {
@@ -638,7 +1165,7 @@ fn expected_fees(txs: &[Transaction]) -> Option<BTreeMap<String, u64>> {
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct MethaloxChainState {
-    /// Schema version for disk format (v11 = 11, signed blocks + short validator IDs)
+    /// Schema version for the disk format (STATE_FORMAT_VERSION)
     format_version: u32,
     chain_id: String,
     blocks: Vec<Block>,
@@ -646,21 +1173,20 @@ struct MethaloxChainState {
     treasury: HashMap<String, u64>,
     xsx_circulating: u64,
     tx_pool: Vec<Transaction>,
-    /// Short validator IDs (sha256(pubkey) hex)
+    /// Validator IDs (ML-DSA-44 account addresses)
     validators: HashSet<String>,
     staked: HashMap<String, u64>,
-    /// short_id -> full ML-DSA pubkey hex
+    /// validator ID -> ML-DSA-44 block-signing public key hex
     validator_keys: HashMap<String, String>,
-    /// Full founder pubkey hex (runtime fee rake target)
+    /// Founder ML-DSA-44 public key hex (genesis; fee rake goes to its account address)
     founder_pubkey: String,
     vrf_public_keys: HashMap<String, Vec<u8>>,
     node_vrf_public_bytes: Vec<u8>,
 }
 
-/// v12 state is the exact v11 serialized prefix followed by the private-anchor index.
-/// Keeping the legacy prefix allows a v12 binary to import an existing v11 state file.
+/// On-disk chain state (after STATE_MAGIC): the chain snapshot plus the private-anchor index.
 #[derive(Serialize, Deserialize, Clone, Debug)]
-struct MethaloxChainStateV12 {
+struct PersistedChainState {
     base: MethaloxChainState,
     format_version: u32,
     anchored_private_txs: HashSet<(String, String)>,
@@ -678,7 +1204,7 @@ struct MethaloxChain {
     founder_pubkey: String,
     anchored_private_txs: HashSet<(String, String)>,
     node_address: String,
-    /// sha256(node_address) when node_address is a full pubkey hex
+    /// Validator ID of node_address when it is a full ML-DSA-44 public key hex
     node_validator_id: String,
     /// Loaded ML-DSA secret for block production (None => never produce)
     validator_sk: Option<mldsa44::SecretKey>,
@@ -733,7 +1259,7 @@ impl MethaloxChain {
 
         let mut balances = HashMap::new();
         balances.insert(
-            founder.clone(),
+            founder_vid.clone(),
             [("XSX".to_string(), (21_000_000_000u64, 0u64))].into_iter().collect(),
         );
 
@@ -768,13 +1294,13 @@ impl MethaloxChain {
     }
 
     fn from_state(state: MethaloxChainState, node_address: String) -> Result<Self, String> {
-        if state.format_version != 11 {
+        if state.format_version != STATE_FORMAT_VERSION {
             return Err(format!(
-                "Unsupported state format_version {} (want 11 / methalox-v11). Quarantine old state and start fresh.",
+                "Unsupported state format_version {} (want {STATE_FORMAT_VERSION} / {CHAIN_ID})",
                 state.format_version
             ));
         }
-        if !state.chain_id.is_empty() && state.chain_id != CHAIN_ID {
+        if state.chain_id != CHAIN_ID {
             return Err(format!("chain_id mismatch: got {}, want {}", state.chain_id, CHAIN_ID));
         }
         if state.blocks.is_empty() {
@@ -838,7 +1364,7 @@ impl MethaloxChain {
 
     fn to_state(&self) -> MethaloxChainState {
         MethaloxChainState {
-            format_version: 11,
+            format_version: STATE_FORMAT_VERSION,
             chain_id: CHAIN_ID.to_string(),
             blocks: self.blocks.clone(),
             balances: self.balances.clone(),
@@ -853,6 +1379,16 @@ impl MethaloxChain {
             vrf_public_keys: HashMap::new(),
             node_vrf_public_bytes: vec![],
         }
+    }
+
+    /// Account address that receives the founder fee rake.
+    fn founder_account(&self) -> String {
+        validator_id_from_pubkey_hex(&self.founder_pubkey)
+    }
+
+    /// Account address of this node's ML-DSA-44 key (used for its own anchor transactions).
+    fn node_account(&self) -> String {
+        validator_id_from_pubkey_hex(&self.node_address)
     }
 
     fn genesis_fingerprint(&self) -> String {
@@ -1104,8 +1640,21 @@ impl MethaloxChain {
         let mut temp = block.clone();
         temp.hash = String::new();
         temp.validator_signature = Vec::new();
-        let serialized = bincode::serialize(&temp).unwrap();
-        hex::encode(Sha256::digest(&serialized))
+        let serialized = bincode::serialize(&temp).expect("block serialization cannot fail");
+        let mut hasher = Sha256::new();
+        hasher.update(BLOCK_HASH_DOMAIN);
+        hasher.update((CHAIN_ID.len() as u64).to_le_bytes());
+        hasher.update(CHAIN_ID.as_bytes());
+        hasher.update(&serialized);
+        hex::encode(hasher.finalize())
+    }
+
+    fn block_signing_bytes(hash: &str) -> Vec<u8> {
+        let mut out = BLOCK_SIGNING_DOMAIN.to_vec();
+        out.extend_from_slice(&(CHAIN_ID.len() as u64).to_le_bytes());
+        out.extend_from_slice(CHAIN_ID.as_bytes());
+        out.extend_from_slice(hash.as_bytes());
+        out
     }
 
     fn verify_block_signature(&self, block: &Block) -> bool {
@@ -1124,12 +1673,11 @@ impl MethaloxChain {
         let Ok(signature) = mldsa44::DetachedSignature::from_bytes(&block.validator_signature) else {
             return false;
         };
-        // Sign the hash hex string bytes (stable, already committed)
-        mldsa44::verify_detached_signature(&signature, block.hash.as_bytes(), &public_key).is_ok()
+        mldsa44::verify_detached_signature(&signature, &Self::block_signing_bytes(&block.hash), &public_key).is_ok()
     }
 
     fn sign_block_hash(hash: &str, sk: &mldsa44::SecretKey) -> Vec<u8> {
-        let sig = mldsa44::detached_sign(hash.as_bytes(), sk);
+        let sig = mldsa44::detached_sign(&Self::block_signing_bytes(hash), sk);
         sig.as_bytes().to_vec()
     }
 
@@ -1241,16 +1789,18 @@ impl MethaloxChain {
                     recipient.0 = next;
                 }
                 TransactionKind::Stake { amount, .. } => {
-                    let vid = validator_id_from_pubkey_hex(&tx.from);
+                    let Some((vid, key_hex)) = stake_registration(tx) else { return false; };
                     let value = staked.entry(vid.clone()).or_insert(0);
                     let Some(next) = value.checked_add(*amount) else { return false; };
                     *value = next;
-                    validator_keys.insert(vid, tx.from.clone());
+                    validator_keys.insert(vid, key_hex);
                 }
                 TransactionKind::AnchorPrivate { .. } => {}
             }
         }
-        let validator_account = validator_keys.get(&block.validator).cloned().unwrap_or_else(|| block.validator.clone());
+        // Validator IDs are ML-DSA-44 account addresses, so fees and rewards are paid to them directly.
+        let validator_account = block.validator.clone();
+        let founder_account = self.founder_account();
         let mut circulating_supply = self.xsx_circulating;
         for (asset, total_fee) in &block.fees_collected {
             let validator_share = *total_fee / 2;
@@ -1263,11 +1813,11 @@ impl MethaloxChain {
                 let Some(after_burn) = circulating_supply.checked_sub(burn) else { return false; };
                 circulating_supply = after_burn;
                 let founder_keep = founder_rake - burn;
-                let founder = balances.entry(self.founder_pubkey.clone()).or_default().entry(asset.clone()).or_insert((0, 0));
+                let founder = balances.entry(founder_account.clone()).or_default().entry(asset.clone()).or_insert((0, 0));
                 let Some(next_founder) = founder.0.checked_add(founder_keep) else { return false; };
                 founder.0 = next_founder;
             } else {
-                let founder = balances.entry(self.founder_pubkey.clone()).or_default().entry(asset.clone()).or_insert((0, 0));
+                let founder = balances.entry(founder_account.clone()).or_default().entry(asset.clone()).or_insert((0, 0));
                 let Some(next_founder) = founder.0.checked_add(founder_rake) else { return false; };
                 founder.0 = next_founder;
             }
@@ -1281,10 +1831,9 @@ impl MethaloxChain {
         let reward = BASE_TAIL_REWARD.saturating_add(dynamic).min(shortfall);
         if circulating_supply.checked_add(reward).is_none() { return false; }
         if reward > 0 {
-            for (vid, stake) in &staked {
-                let account = validator_keys.get(vid).cloned().unwrap_or_else(|| vid.clone());
+            for (account, stake) in &staked {
                 let share = (reward as u128 * *stake as u128 / total_stake as u128) as u64;
-                let balance = balances.entry(account).or_default().entry("XSX".to_string()).or_insert((0, 0));
+                let balance = balances.entry(account.clone()).or_default().entry("XSX".to_string()).or_insert((0, 0));
                 let Some(next) = balance.0.checked_add(share) else { return false; };
                 balance.0 = next;
             }
@@ -1303,39 +1852,16 @@ impl MethaloxChain {
             if !seen_sender_asset.insert((tx.from.clone(), tx.asset.clone())) {
                 return false;
             }
-            // Signature / chain_id / stake shape via validate_tx against *current* balances is wrong
-            // for sequential nonces inside a block — validate crypto first, then running state.
-            if tx.chain_id != CHAIN_ID {
+            // Crypto, address binding and kind shape are stateless; balances/nonces are checked
+            // below against the running parent state (validate_tx would use the live tip).
+            if verify_tx_stateless(tx).is_err() {
                 return false;
             }
             if let TransactionKind::AnchorPrivate { anchor } = &tx.kind {
                 let anchor_key = (anchor.domain_id.clone(), anchor.transaction_id.clone());
-                if !valid_public_anchor(anchor)
-                    || tx.amount != 0
-                    || tx.asset != "PRIVATE_ANCHOR"
-                    || tx.to != anchor.domain_id
-                    || self.anchored_private_txs.contains(&anchor_key)
-                    || !seen_private_anchors.insert(anchor_key)
-                {
+                if self.anchored_private_txs.contains(&anchor_key) || !seen_private_anchors.insert(anchor_key) {
                     return false;
                 }
-            }
-            let mut tx_for_signing = tx.clone();
-            tx_for_signing.signature = Vec::new();
-            let Ok(message) = bincode::serialize(&tx_for_signing) else {
-                return false;
-            };
-            let Ok(pk_bytes) = hex::decode(&tx.from) else {
-                return false;
-            };
-            let Ok(public_key) = mldsa44::PublicKey::from_bytes(&pk_bytes) else {
-                return false;
-            };
-            let Ok(signature) = mldsa44::DetachedSignature::from_bytes(&tx.signature) else {
-                return false;
-            };
-            if mldsa44::verify_detached_signature(&signature, &message, &public_key).is_err() {
-                return false;
             }
             let (bal, nonce) = running
                 .get(&tx.from)
@@ -1355,11 +1881,6 @@ impl MethaloxChain {
             if bal < total {
                 return false;
             }
-            if let TransactionKind::Stake { amount, .. } = &tx.kind {
-                if *amount == 0 || *amount != tx.amount {
-                    return false;
-                }
-            }
             // apply to running only
             let entry = running
                 .entry(tx.from.clone())
@@ -1371,8 +1892,7 @@ impl MethaloxChain {
             entry.0 = next_balance;
             entry.1 = next_nonce;
             if let TransactionKind::Stake { amount, .. } = &tx.kind {
-                if *amount == 0 || *amount != tx.amount { return false; }
-                let validator_id = validator_id_from_pubkey_hex(&tx.from);
+                let validator_id = tx.from.clone();
                 let current_stake = running_staked.get(&validator_id).copied().unwrap_or(0);
                 let Some(next_stake) = current_stake.checked_add(*amount) else { return false; };
                 running_staked.insert(validator_id, next_stake);
@@ -1394,35 +1914,8 @@ impl MethaloxChain {
     }
 
     fn validate_tx(&self, tx: &Transaction) -> Result<(), String> {
-        if tx.chain_id != CHAIN_ID {
-            return Err(format!("chain_id mismatch: tx has {}, want {}", tx.chain_id, CHAIN_ID));
-        }
-        if let TransactionKind::AnchorPrivate { anchor } = &tx.kind {
-            if !valid_public_anchor(anchor) || tx.amount != 0 || tx.asset != "PRIVATE_ANCHOR" || tx.to != anchor.domain_id {
-                return Err("invalid private settlement anchor transaction shape".into());
-            }
-            if self.anchored_private_txs.contains(&(anchor.domain_id.clone(), anchor.transaction_id.clone()))
-                || self.tx_pool.iter().any(|pending| matches!(&pending.kind,
-                    TransactionKind::AnchorPrivate { anchor: pending_anchor }
-                    if pending_anchor.domain_id == anchor.domain_id
-                        && pending_anchor.transaction_id == anchor.transaction_id))
-            {
-                return Err("private settlement anchor already recorded or pending".into());
-            }
-        }
-        let mut tx_for_signing = tx.clone();
-        tx_for_signing.signature = Vec::new();
-        let message = bincode::serialize(&tx_for_signing).map_err(|_| "Serialization failed")?;
-
-        let pk_bytes = hex::decode(&tx.from).map_err(|_| "Invalid from address (hex)")?;
-        let public_key = mldsa44::PublicKey::from_bytes(&pk_bytes)
-            .map_err(|_| "Invalid ML-DSA public key")?;
-
-        let signature = mldsa44::DetachedSignature::from_bytes(&tx.signature)
-            .map_err(|_| "Invalid ML-DSA signature")?;
-
-        mldsa44::verify_detached_signature(&signature, &message, &public_key)
-            .map_err(|_| "Invalid signature".to_string())?;
+        verify_tx_stateless(tx)?;
+        self.check_anchor_not_recorded_or_pending(tx)?;
 
         let (balance, expected_nonce) = self
             .balances
@@ -1441,13 +1934,20 @@ impl MethaloxChain {
         if balance < total {
             return Err("Insufficient balance".to_string());
         }
+        Ok(())
+    }
 
-        if let TransactionKind::Stake { amount, .. } = &tx.kind {
-            if *amount == 0 || *amount != tx.amount {
-                return Err("Stake amount must equal the transaction debit".to_string());
+    fn check_anchor_not_recorded_or_pending(&self, tx: &Transaction) -> Result<(), String> {
+        if let TransactionKind::AnchorPrivate { anchor } = &tx.kind {
+            if self.anchored_private_txs.contains(&(anchor.domain_id.clone(), anchor.transaction_id.clone()))
+                || self.tx_pool.iter().any(|pending| matches!(&pending.kind,
+                    TransactionKind::AnchorPrivate { anchor: pending_anchor }
+                    if pending_anchor.domain_id == anchor.domain_id
+                        && pending_anchor.transaction_id == anchor.transaction_id))
+            {
+                return Err("private settlement anchor already recorded or pending".into());
             }
         }
-
         Ok(())
     }
 
@@ -1471,15 +1971,9 @@ impl MethaloxChain {
             .unwrap_or((0, 0))
     }
 
-    /// Stake storage is keyed by SHA-256 validator ID, not by the raw account key.
+    /// Stake is keyed by validator ID, which is the validator's ML-DSA-44 account address.
     fn stake_of_address(&self, address: &str) -> u64 {
-        if hex::decode(address).is_err() {
-            return 0;
-        }
-        self.staked
-            .get(&validator_id_from_pubkey_hex(address))
-            .copied()
-            .unwrap_or(0)
+        self.staked.get(address).copied().unwrap_or(0)
     }
 
     fn distribute_tail_reward(&mut self) {
@@ -1498,14 +1992,11 @@ impl MethaloxChain {
             return;
         }
 
-        // `staked` is keyed by validator id; pay the spendable account (pubkey hex) from the registry.
+        // `staked` is keyed by validator ID = the validator's spendable ML-DSA-44 account address.
         let payouts: Vec<(String, u64)> = self
             .staked
             .iter()
-            .map(|(vid, stake)| {
-                let acct = self.validator_keys.get(vid).cloned().unwrap_or_else(|| vid.clone());
-                (acct, (tail_reward_total as u128 * *stake as u128 / total_stake as u128) as u64)
-            })
+            .map(|(vid, stake)| (vid.clone(), (tail_reward_total as u128 * *stake as u128 / total_stake as u128) as u64))
             .collect();
         for (acct, share) in payouts {
             if share > 0 {
@@ -1519,12 +2010,9 @@ impl MethaloxChain {
     }
 
     fn apply_fees(&mut self, fees_this_block: &BTreeMap<String, u64>, validator: &str) {
-        // `validator` may be short id or full pubkey hex — prefer registry lookup
-        let validator_account = self
-            .validator_keys
-            .get(validator)
-            .cloned()
-            .unwrap_or_else(|| validator.to_string());
+        // Validator IDs are ML-DSA-44 account addresses; the founder rake goes to the founder account.
+        let validator_account = validator.to_string();
+        let founder_account = self.founder_account();
         for (asset, total_fee) in fees_this_block {
             let total_fee = *total_fee;
             let validator_share = total_fee / 2;
@@ -1539,11 +2027,11 @@ impl MethaloxChain {
                 self.xsx_circulating = self.xsx_circulating.checked_sub(burn_amount)
                     .expect("fee burn cannot exceed circulating supply");
                 let (founder_balance, _) =
-                    Self::get_balance_mut(&mut self.balances, &self.founder_pubkey, asset);
+                    Self::get_balance_mut(&mut self.balances, &founder_account, asset);
                 *founder_balance = founder_balance.checked_add(founder_keep).expect("validated founder fee credit cannot overflow");
             } else {
                 let (founder_balance, _) =
-                    Self::get_balance_mut(&mut self.balances, &self.founder_pubkey, asset);
+                    Self::get_balance_mut(&mut self.balances, &founder_account, asset);
                 *founder_balance = founder_balance.checked_add(founder_rake).expect("validated founder fee credit cannot overflow");
             }
         }
@@ -1557,8 +2045,8 @@ impl MethaloxChain {
 
         match &tx.kind {
             TransactionKind::Stake { amount, .. } => {
-                let vid = validator_id_from_pubkey_hex(&tx.from);
-                self.validator_keys.insert(vid.clone(), tx.from.clone());
+                let (vid, key_hex) = stake_registration(tx).expect("validated stake tx is from an ML-DSA-44 account");
+                self.validator_keys.insert(vid.clone(), key_hex);
                 let stake = self.staked.entry(vid.clone()).or_insert(0);
                 *stake = stake.checked_add(*amount).expect("validated stake increase cannot overflow");
                 self.validators.insert(vid);
@@ -1574,6 +2062,40 @@ impl MethaloxChain {
 
         let (_, nonce) = Self::get_balance_mut(&mut self.balances, &tx.from, &tx.asset);
         *nonce = nonce.checked_add(1).expect("validated account nonce cannot overflow");
+    }
+
+    /// Choose the transactions for the next block from `pool` (arrival order).
+    ///
+    /// Consensus allows at most one transaction per (sender, asset) per block, and it must
+    /// carry exactly the next account nonce. A sender's later-nonce transactions are therefore
+    /// KEPT for later blocks, never dropped; only transactions that can no longer become valid
+    /// (stale nonce, failed validation at their turn) leave the pool. Returns (block txs, pool).
+    fn select_block_txs(&self, pool: Vec<Transaction>) -> (Vec<Transaction>, Vec<Transaction>) {
+        let mut chosen = Vec::new();
+        let mut remaining = Vec::with_capacity(pool.len());
+        let mut running_balances = self.balances.clone();
+        let mut seen_in_block: HashSet<(String, String)> = HashSet::new();
+        for tx in pool {
+            let (bal, n) = running_balances.get(&tx.from).and_then(|m| m.get(&tx.asset)).copied().unwrap_or((0, 0));
+            if tx.nonce <= n {
+                continue; // already consumed: can never become valid again
+            }
+            let sender = (tx.from.clone(), tx.asset.clone());
+            if chosen.len() >= MAX_TXS_PER_BLOCK || seen_in_block.contains(&sender) || Some(tx.nonce) != n.checked_add(1) {
+                remaining.push(tx); // block full, sender already served, or a future nonce
+                continue;
+            }
+            let Some(total_debit) = tx_fee(&tx).and_then(|fee| tx.amount.checked_add(fee)) else { continue; };
+            if bal < total_debit || self.validate_tx(&tx).is_err() {
+                continue; // its turn came and it is invalid
+            }
+            let entry = running_balances.entry(tx.from.clone()).or_default().entry(tx.asset.clone()).or_insert((0, 0));
+            entry.0 = bal - total_debit;
+            entry.1 = tx.nonce;
+            seen_in_block.insert(sender);
+            chosen.push(tx);
+        }
+        (chosen, remaining)
     }
 
     fn create_block_if_leader(&mut self) -> Option<Vec<u8>> {
@@ -1609,46 +2131,9 @@ impl MethaloxChain {
             return None;
         }
 
-        let mut tx_pool_snapshot = std::mem::take(&mut self.tx_pool);
-        if tx_pool_snapshot.len() > MAX_TXS_PER_BLOCK {
-            let rest = tx_pool_snapshot.split_off(MAX_TXS_PER_BLOCK);
-            self.tx_pool = rest;
-        }
-
-        let mut valid_txs = Vec::new();
-        let mut running_balances = self.balances.clone();
-        let mut seen_in_block: HashSet<(String, String)> = HashSet::new();
-        for tx in tx_pool_snapshot {
-            if !seen_in_block.insert((tx.from.clone(), tx.asset.clone())) {
-                // keep for later blocks
-                self.tx_pool.push(tx);
-                continue;
-            }
-            let (bal, n) = running_balances
-                .get(&tx.from)
-                .and_then(|m| m.get(&tx.asset))
-                .copied()
-                .unwrap_or((0, 0));
-            let fee = tx_fee(&tx).unwrap_or(u64::MAX);
-            let Some(total_debit) = tx.amount.checked_add(fee) else { continue; };
-            let Some(expected_nonce) = n.checked_add(1) else { continue; };
-            if fee == u64::MAX || bal < total_debit || tx.nonce != expected_nonce {
-                continue;
-            }
-            if self.validate_tx(&tx).is_err() {
-                continue;
-            }
-            valid_txs.push(tx.clone());
-            let entry = running_balances
-                .entry(tx.from.clone())
-                .or_default()
-                .entry(tx.asset.clone())
-                .or_insert((0, 0));
-            let Some(next_balance) = entry.0.checked_sub(total_debit) else { continue; };
-            let Some(next_nonce) = entry.1.checked_add(1) else { continue; };
-            entry.0 = next_balance;
-            entry.1 = next_nonce;
-        }
+        let pool = std::mem::take(&mut self.tx_pool);
+        let (valid_txs, remaining) = self.select_block_txs(pool);
+        self.tx_pool = remaining;
 
         let mut fees_this_block = BTreeMap::new();
         for tx in &valid_txs {
@@ -1733,15 +2218,14 @@ impl MethaloxChain {
     }
 
     fn save_to_disk(&self) -> Result<(), String> {
-        let state = MethaloxChainStateV12 {
+        let state = PersistedChainState {
             base: self.to_state(),
-            format_version: 12,
+            format_version: STATE_FORMAT_VERSION,
             anchored_private_txs: self.anchored_private_txs.clone(),
         };
         let path = state_file_path();
         let tmp = path.with_extension("tmp");
-        let encoded = bincode::serialize(&state)
-            .map_err(|error| format!("chain state serialization failed: {error}"))?;
+        let encoded = encode_state_file(&state)?;
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             fs::create_dir_all(parent)
                 .map_err(|error| format!("cannot create chain-state directory {}: {error}", parent.display()))?;
@@ -1825,33 +2309,9 @@ impl MethaloxChain {
         if self.tx_pool.len() >= MAX_MEMPOOL {
             return Err("Mempool full".into());
         }
-        // Crypto + chain_id + fee shape without enforcing tip-only nonce
-        if tx.chain_id != CHAIN_ID {
-            return Err(format!("chain_id mismatch: tx has {}, want {}", tx.chain_id, CHAIN_ID));
-        }
-        if let TransactionKind::AnchorPrivate { anchor } = &tx.kind {
-            if !valid_public_anchor(anchor) || tx.amount != 0 || tx.asset != "PRIVATE_ANCHOR" || tx.to != anchor.domain_id {
-                return Err("invalid private settlement anchor transaction shape".into());
-            }
-            if self.anchored_private_txs.contains(&(anchor.domain_id.clone(), anchor.transaction_id.clone()))
-                || self.tx_pool.iter().any(|pending| matches!(&pending.kind,
-                    TransactionKind::AnchorPrivate { anchor: pending_anchor }
-                    if pending_anchor.domain_id == anchor.domain_id
-                        && pending_anchor.transaction_id == anchor.transaction_id))
-            {
-                return Err("private settlement anchor already recorded or pending".into());
-            }
-        }
-        let mut tx_for_signing = tx.clone();
-        tx_for_signing.signature = Vec::new();
-        let message = bincode::serialize(&tx_for_signing).map_err(|_| "Serialization failed")?;
-        let pk_bytes = hex::decode(&tx.from).map_err(|_| "Invalid from address (hex)")?;
-        let public_key =
-            mldsa44::PublicKey::from_bytes(&pk_bytes).map_err(|_| "Invalid ML-DSA public key")?;
-        let signature = mldsa44::DetachedSignature::from_bytes(&tx.signature)
-            .map_err(|_| "Invalid ML-DSA signature")?;
-        mldsa44::verify_detached_signature(&signature, &message, &public_key)
-            .map_err(|_| "Invalid signature".to_string())?;
+        // Crypto, address binding and kind shape without enforcing tip-only nonce
+        verify_tx_stateless(&tx)?;
+        self.check_anchor_not_recorded_or_pending(&tx)?;
 
         let already = self.tx_pool.iter().any(|existing| {
             existing.from == tx.from && existing.nonce == tx.nonce && existing.asset == tx.asset
@@ -1886,11 +2346,6 @@ impl MethaloxChain {
             .ok_or_else(|| "aggregate pending debit overflow".to_string())?;
         if balance < total_reserved {
             return Err("Insufficient confirmed balance after reserving pending transactions".into());
-        }
-        if let TransactionKind::Stake { amount, .. } = &tx.kind {
-            if *amount == 0 || *amount != tx.amount {
-                return Err("Stake amount must equal the transaction debit".into());
-            }
         }
         self.tx_pool.push(tx);
         Ok(())
@@ -1944,65 +2399,66 @@ fn load_chain(node_address: String) -> MethaloxChain {
         Err(error) => panic!("Cannot read existing chain state {}: {error}; refusing to start a new genesis", path.display()),
     };
 
-    match bincode::deserialize::<MethaloxChainStateV12>(&data) {
-        Ok(state_v12) => {
-            if state_v12.format_version != 12 {
-                panic!("Unsupported v12 chain state format {}", state_v12.format_version);
-            }
-            let snapshot_chain = MethaloxChain::from_state(state_v12.base, node_address)
-                .unwrap_or_else(|error| panic!("Refusing to start with invalid v12 chain state: {error}"));
-            let mut chain = rebuild_and_verify_saved_chain(snapshot_chain)
-                .unwrap_or_else(|error| panic!("Refusing to start with inconsistent v12 chain state: {error}"));
-            let mut derived_anchors = HashSet::new();
-            for block in &chain.blocks {
-                for tx in &block.transactions {
-                    if let TransactionKind::AnchorPrivate { anchor } = &tx.kind {
-                        let key = (anchor.domain_id.clone(), anchor.transaction_id.clone());
-                        if !valid_public_anchor(anchor) || !derived_anchors.insert(key) {
-                            panic!("Refusing to load chain with invalid or duplicate private anchors");
-                        }
-                    }
-                }
-            }
-            if derived_anchors != state_v12.anchored_private_txs {
-                panic!("Private-anchor index does not match canonical block history; refusing startup");
-            }
-            chain.anchored_private_txs = derived_anchors;
-            info!("v12 chain state loaded and replay-verified from {}", path.display());
-            chain
+    let state = match decode_state_file(&data) {
+        Ok(state) => state,
+        Err(StateFileError::Foreign) => panic!(
+            "{} is not a {CHAIN_ID} state file (no {} header). State from v11.5 / v13.4 (methalox-v11) \
+             cannot be used on this network; move the file aside or point METHALOX_STATE_FILE elsewhere.",
+            path.display(), String::from_utf8_lossy(STATE_MAGIC).trim_end_matches('\0')
+        ),
+        Err(StateFileError::Corrupt(error)) => {
+            let corrupt = path.with_extension("corrupt");
+            let quarantine = fs::rename(&path, &corrupt)
+                .map(|_| format!("corrupt file quarantined at {}", corrupt.display()))
+                .unwrap_or_else(|rename_error| format!("could not quarantine corrupt state: {rename_error}"));
+            panic!("Existing chain state is unreadable ({error}); {quarantine}. Refusing to start a fresh genesis because that could hide loss of existing funds.");
         }
-        Err(v12_error) => match bincode::deserialize::<MethaloxChainState>(&data) {
-            Ok(state) => {
-                let snapshot_chain = MethaloxChain::from_state(state, node_address)
-                    .unwrap_or_else(|error| panic!("Refusing to start with invalid legacy chain state: {error}"));
-                let mut chain = rebuild_and_verify_saved_chain(snapshot_chain)
-                    .unwrap_or_else(|error| panic!("Refusing to start with inconsistent legacy chain state: {error}"));
-                // Rebuild the private-anchor uniqueness index from canonical history even
-                // for legacy v11 snapshots; never trust a missing derived index.
-                let mut derived_anchors = HashSet::new();
-                for block in &chain.blocks {
-                    for tx in &block.transactions {
-                        if let TransactionKind::AnchorPrivate { anchor } = &tx.kind {
-                            let key = (anchor.domain_id.clone(), anchor.transaction_id.clone());
-                            if !valid_public_anchor(anchor) || !derived_anchors.insert(key) {
-                                panic!("Refusing to load legacy chain with invalid or duplicate private anchors");
-                            }
-                        }
-                    }
-                }
-                chain.anchored_private_txs = derived_anchors;
-                info!("legacy v11 chain state replay-verified from {}", path.display());
-                chain
-            }
-            Err(v11_error) => {
-                let corrupt = path.with_extension("corrupt");
-                let quarantine = fs::rename(&path, &corrupt)
-                    .map(|_| format!("corrupt file quarantined at {}", corrupt.display()))
-                    .unwrap_or_else(|rename_error| format!("could not quarantine corrupt state: {rename_error}"));
-                panic!("Existing chain state is unreadable (v12 decode: {v12_error}; v11 decode: {v11_error}); {quarantine}. Refusing to start a fresh genesis because that could hide loss of existing funds.");
-            }
-        },
+    };
+    if state.format_version != STATE_FORMAT_VERSION {
+        panic!("Unsupported chain state format {} (want {STATE_FORMAT_VERSION})", state.format_version);
     }
+    let snapshot_chain = MethaloxChain::from_state(state.base, node_address)
+        .unwrap_or_else(|error| panic!("Refusing to start with invalid chain state: {error}"));
+    let mut chain = rebuild_and_verify_saved_chain(snapshot_chain)
+        .unwrap_or_else(|error| panic!("Refusing to start with inconsistent chain state: {error}"));
+    let mut derived_anchors = HashSet::new();
+    for block in &chain.blocks {
+        for tx in &block.transactions {
+            if let TransactionKind::AnchorPrivate { anchor } = &tx.kind {
+                let key = (anchor.domain_id.clone(), anchor.transaction_id.clone());
+                if !valid_public_anchor(anchor) || !derived_anchors.insert(key) {
+                    panic!("Refusing to load chain with invalid or duplicate private anchors");
+                }
+            }
+        }
+    }
+    if derived_anchors != state.anchored_private_txs {
+        panic!("Private-anchor index does not match canonical block history; refusing startup");
+    }
+    chain.anchored_private_txs = derived_anchors;
+    info!("{CHAIN_ID} chain state loaded and replay-verified from {}", path.display());
+    chain
+}
+
+#[derive(Debug)]
+enum StateFileError {
+    /// No STATE_MAGIC header: a v11/v12 (methalox-v11) or unrelated file.
+    Foreign,
+    /// Header present but the body does not decode.
+    Corrupt(String),
+}
+
+fn encode_state_file(state: &PersistedChainState) -> Result<Vec<u8>, String> {
+    let body = bincode::serialize(state).map_err(|error| format!("chain state serialization failed: {error}"))?;
+    let mut out = Vec::with_capacity(STATE_MAGIC.len() + body.len());
+    out.extend_from_slice(STATE_MAGIC);
+    out.extend_from_slice(&body);
+    Ok(out)
+}
+
+fn decode_state_file(data: &[u8]) -> Result<PersistedChainState, StateFileError> {
+    let body = data.strip_prefix(STATE_MAGIC).ok_or(StateFileError::Foreign)?;
+    bincode::deserialize(body).map_err(|e| StateFileError::Corrupt(e.to_string()))
 }
 
 fn lock_chain(chain: &Arc<Mutex<MethaloxChain>>) -> std::sync::MutexGuard<'_, MethaloxChain> {
@@ -2035,50 +2491,70 @@ fn request_blocks(
     }
 }
 
+const CLIENT_USAGE: &str = "usage:
+  keygen <mldsa44|secp256k1|dual> <account_dir> [card_secp256k1_pubkey_hex]
+  kem-keygen [secret_file]
+  account-info <account_dir>
+  transfer <rpc_http> <account_dir> <to_address> <amount>
+  stake <rpc_http> <account_dir> <amount>                      (ML-DSA-44 accounts only)
+  loadgen <rpc_http> <account_dir> [count] [amount] [max_secs]
+  prepare-tx <rpc_http> <account_dir> <to_address> <amount> <tx_file>
+  submit-tx <rpc_http> <account_dir> <tx_file> [secp256k1_signature_hex]
+  card-sign-test <secp256k1.sk> <digest_hex>                   (TEST ONLY card stand-in)
+  private-sign <participant_mldsa44.sk> <payload_hex>          (private-domain transfer payloads only)";
+
+/// Run a client subcommand. Returns None when `command` is not one (the node starts instead).
+fn run_client_command(command: &str, rest: &[String]) -> Option<Result<(), String>> {
+    let arg = |i: usize| rest.get(i).map(|s| s.as_str());
+    let need = |i: usize| arg(i).ok_or_else(|| CLIENT_USAGE.to_string());
+    let amount = |i: usize| -> Result<u64, String> {
+        need(i)?.parse::<u64>().ok().filter(|&a| a > 0).ok_or_else(|| format!("amount must be a positive integer\n{CLIENT_USAGE}"))
+    };
+    let result = match command {
+        "keygen" => (|| cmd_keygen(need(0)?, need(1)?, arg(2)))(),
+        "kem-keygen" => {
+            cmd_kem_keygen(arg(0).unwrap_or("participant_mlkem768.sk"));
+            Ok(())
+        }
+        "account-info" => (|| {
+            let signer = load_account_dir(Path::new(need(0)?))?;
+            println!("mode={}", signer.key.scheme.name());
+            println!("address={}", signer.key.address());
+            println!("quantum_safe={}", signer.key.scheme.is_quantum_safe());
+            println!("public_key={}", hex::encode(signer.key.encode()));
+            Ok(())
+        })(),
+        "transfer" => (|| cmd_send(need(0)?, need(1)?, SendAction::Transfer { to: need(2)?.to_string() }, amount(3)?))(),
+        "stake" => (|| cmd_send(need(0)?, need(1)?, SendAction::Stake, amount(2)?))(),
+        "loadgen" => (|| {
+            let count = arg(2).map(|c| c.parse::<u64>().map_err(|_| "count must be an integer".to_string())).transpose()?.unwrap_or(20);
+            let value = arg(3).map(|_| amount(3)).transpose()?.unwrap_or(1);
+            let max_secs = arg(4).map(|v| v.parse::<u64>().map_err(|_| "max_secs must be an integer".to_string())).transpose()?;
+            cmd_loadgen(need(0)?, need(1)?, count, value, max_secs)
+        })(),
+        "prepare-tx" => (|| cmd_prepare_tx(need(0)?, need(1)?, need(2)?, amount(3)?, need(4)?))(),
+        "submit-tx" => (|| cmd_submit_tx(need(0)?, need(1)?, need(2)?, arg(3)))(),
+        "card-sign-test" => (|| cmd_card_sign_test(need(0)?, need(1)?))(),
+        "private-sign" => (|| cmd_private_sign(need(0)?, need(1)?))(),
+        "help" | "--help" | "-h" => {
+            println!("{CLIENT_USAGE}");
+            Ok(())
+        }
+        _ => return None,
+    };
+    Some(result)
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    if args.first().map(|s| s.as_str()) == Some("keygen") {
-        let path = args.get(1).map(|s| s.as_str()).unwrap_or(DEFAULT_VALIDATOR_SECRET_FILE);
-        cmd_keygen(path);
-        return Ok(());
-    }
-    if args.first().map(|s| s.as_str()) == Some("kem-keygen") {
-        let path = args.get(1).map(|s| s.as_str()).unwrap_or("participant_mlkem768.sk");
-        cmd_kem_keygen(path);
-        return Ok(());
-    }
-    if args.first().map(|s| s.as_str()) == Some("loadgen") {
-        // loadgen <rpc_http> <secret_file> <address_hex> <count> [amount]
-        let rpc = args.get(1).map(|s| s.as_str()).unwrap_or("http://127.0.0.1:9933");
-        let sk_path = args.get(2).map(|s| s.as_str()).unwrap_or(DEFAULT_VALIDATOR_SECRET_FILE);
-        let addr = args.get(3).map(|s| s.as_str()).unwrap_or("");
-        let count: u64 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(20);
-        let amount: u64 = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(1);
-        if addr.is_empty() {
-            eprintln!("usage: loadgen <rpc_http> <secret_file> <address_hex> <count> [amount]");
-            std::process::exit(2);
+    if let Some(command) = args.first().map(|s| s.as_str()) {
+        if let Some(result) = run_client_command(command, &args[1..]) {
+            if let Err(error) = result {
+                exit_with(error);
+            }
+            return Ok(());
         }
-        cmd_loadgen(rpc, sk_path, addr, count, amount);
-        return Ok(());
-    }
-    if let Some(cmd @ ("transfer" | "stake")) = args.first().map(|s| s.as_str()) {
-        // transfer <rpc_http> <secret_file> <from_address_hex> <to_address> <amount>
-        // stake    <rpc_http> <secret_file> <address_hex> <amount>
-        let usage = || -> ! {
-            eprintln!("usage: transfer <rpc_http> <secret_file> <from_address_hex> <to_address> <amount>\n       stake <rpc_http> <secret_file> <address_hex> <amount>");
-            std::process::exit(2);
-        };
-        let (Some(rpc), Some(sk_path), Some(from)) = (args.get(1), args.get(2), args.get(3)) else { usage() };
-        let (action, amount_arg) = if cmd == "transfer" {
-            let Some(to) = args.get(4) else { usage() };
-            (SendAction::Transfer { to: to.clone() }, args.get(5))
-        } else {
-            (SendAction::Stake, args.get(4))
-        };
-        let Some(amount) = amount_arg.and_then(|a| a.parse::<u64>().ok()).filter(|&a| a > 0) else { usage() };
-        cmd_send(rpc, sk_path, from, action, amount);
-        return Ok(());
     }
 
     tracing_subscriber::fmt()
@@ -2117,7 +2593,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         warn!("Follower-only mode: block production is disabled; set METHALOX_ENABLE_EXPERIMENTAL_POS=1 only for isolated testing. Current validator selection is not a verified VRF/BFT protocol.");
     }
-    let _ = FOUNDER_MLDSA_PUBLIC_HEX; // kept for tooling / docs parity
 
     let (tx_gossip_sender, mut tx_gossip_receiver) = mpsc::unbounded_channel::<Vec<u8>>();
     let (private_relay_sender, mut private_relay_receiver) = mpsc::unbounded_channel::<PrivateRelayCommand>();
@@ -2260,6 +2735,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .cloned()
                     .ok_or_else(|| ErrorObjectOwned::owned(ErrorCode::InvalidParams.code(), "block not found", None::<()>))?;
                 Ok::<Block, ErrorObjectOwned>(block)
+            }
+        });
+
+        let c = rpc_chain.clone();
+        let _ = module.register_async_method("get_block_size", move |params, _ctx, _ext| {
+            let c = c.clone();
+            async move {
+                let index: u64 = params.one()?;
+                let g = lock_chain(&c);
+                let block = g.blocks.iter().find(|b| b.index == index)
+                    .ok_or_else(|| ErrorObjectOwned::owned(ErrorCode::InvalidParams.code(), "block not found", None::<()>))?;
+                let bytes = bincode::serialized_size(block)
+                    .map_err(|e| ErrorObjectOwned::owned(ErrorCode::InternalError.code(), e.to_string(), None::<()>))?;
+                Ok::<serde_json::Value, ErrorObjectOwned>(serde_json::json!({
+                    "index": index, "bytes": bytes, "tx_count": block.transactions.len(), "timestamp": block.timestamp,
+                    "max_block_bytes": MAX_BLOCK_BYTES, "max_txs_per_block": MAX_TXS_PER_BLOCK
+                }))
             }
         });
 
@@ -2434,10 +2926,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                 let (mempool_submitted, gossip_submitted, nonce, anchor_error) = {
                     let mut chain = lock_chain(&c);
-                    let signer_address = chain.node_address.clone();
+                    let signer_pubkey = chain.node_address.clone();
+                    let signer_account = chain.node_account();
                     if let Some(signer_secret) = chain.validator_sk.as_ref() {
-                        let nonce = chain.next_mempool_nonce(&signer_address, "PRIVATE_ANCHOR");
-                        match sign_private_anchor_transaction(anchor.clone(), &signer_address, nonce, signer_secret) {
+                        let nonce = chain.next_mempool_nonce(&signer_account, "PRIVATE_ANCHOR");
+                        match sign_private_anchor_transaction(anchor.clone(), &signer_pubkey, nonce, signer_secret) {
                             Ok(tx) => match bincode::serialize(&tx) {
                                 Ok(raw) => match chain.push_mempool(tx) {
                                     Ok(()) => {
@@ -2955,11 +3448,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .map_err(|e| ErrorObjectOwned::owned(ErrorCode::InvalidParams.code(), e, None::<()>))?
                 };
                 let mut chain = lock_chain(&c);
-                let signer_address = chain.node_address.clone();
+                let signer_pubkey = chain.node_address.clone();
+                let signer_account = chain.node_account();
                 let signer_secret = chain.validator_sk.as_ref().ok_or_else(|| ErrorObjectOwned::owned(
                     -32002, "node has no loaded ML-DSA signer key; anchor submission unavailable", None::<()>))?;
-                let nonce = chain.next_mempool_nonce(&signer_address, "PRIVATE_ANCHOR");
-                let tx = sign_private_anchor_transaction(anchor.clone(), &signer_address, nonce, signer_secret)
+                let nonce = chain.next_mempool_nonce(&signer_account, "PRIVATE_ANCHOR");
+                let tx = sign_private_anchor_transaction(anchor.clone(), &signer_pubkey, nonce, signer_secret)
                     .map_err(|e| ErrorObjectOwned::owned(ErrorCode::InternalError.code(), e, None::<()>))?;
                 let raw = bincode::serialize(&tx)
                     .map_err(|e| ErrorObjectOwned::owned(ErrorCode::InternalError.code(), format!("serialize anchor transaction: {e}"), None::<()>))?;
@@ -3004,9 +3498,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let gfp = lock_chain(&chain).genesis_fingerprint();
     info!("genesis_fp={gfp} (mismatched founders will not share gossip topics)");
-    let block_topic = IdentTopic::new(format!("methalox-blocks-v11-{gfp}"));
-    let tx_topic = IdentTopic::new(format!("methalox-txs-v11-{gfp}"));
-    let sync_topic = IdentTopic::new(format!("methalox-sync-v11-{gfp}"));
+    let block_topic = IdentTopic::new(format!("methalox-blocks-v13-{gfp}"));
+    let tx_topic = IdentTopic::new(format!("methalox-txs-v13-{gfp}"));
+    let sync_topic = IdentTopic::new(format!("methalox-sync-v13-{gfp}"));
     gossipsub.subscribe(&block_topic)?;
     gossipsub.subscribe(&tx_topic)?;
     gossipsub.subscribe(&sync_topic)?;
@@ -3270,8 +3764,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 }
-
-// יְהֹוָה יִרְאֶה
 
 
 // -----------------------------------------------------------------------------
@@ -5417,14 +5909,16 @@ mod hybrid_private_tests {
         assert!(chain.validate_tx(&duplicate).is_err());
         assert!(!chain.validate_block_txs_on_tip(&[duplicate]));
 
-        let snapshot = MethaloxChainStateV12 {
+        assert_eq!(tx.from, chain.node_account());
+        assert_eq!(tx.public_key[0], SigningScheme::MlDsa44.tag());
+        let snapshot = PersistedChainState {
             base: chain.to_state(),
-            format_version: 12,
+            format_version: STATE_FORMAT_VERSION,
             anchored_private_txs: chain.anchored_private_txs.clone(),
         };
-        let encoded = bincode::serialize(&snapshot).unwrap();
-        let decoded: MethaloxChainStateV12 = bincode::deserialize(&encoded).unwrap();
-        assert_eq!(decoded.format_version, 12);
+        let encoded = encode_state_file(&snapshot).unwrap();
+        let decoded = decode_state_file(&encoded).unwrap();
+        assert_eq!(decoded.format_version, STATE_FORMAT_VERSION);
         assert!(decoded.anchored_private_txs.contains(&("bank-domain-a".into(), "11".repeat(32))));
     }
 
@@ -5765,12 +6259,19 @@ mod tests {
         c
     }
 
+    /// ML-DSA-44 (mode 0x01) signature over the v13 signing bytes, without the client self-check.
     fn sign_tx(sk: &mldsa44::SecretKey, mut tx: Transaction) -> Transaction {
         tx.signature.clear();
-        let msg = bincode::serialize(&tx).unwrap();
-        let sig = mldsa44::detached_sign(&msg, sk);
-        tx.signature = sig.as_bytes().to_vec();
+        let bytes = tx_signing_bytes(CHAIN_ID, &tx).unwrap();
+        tx.signature = raw_signature(SigningScheme::MlDsa44, Some(sk), None, &bytes);
         tx
+    }
+
+    /// Account address and tagged public key of an ML-DSA-44 key given as hex.
+    fn mldsa_account(pk_hex: &str) -> (String, Vec<u8>) {
+        let pk = mldsa44::PublicKey::from_bytes(&hex::decode(pk_hex).unwrap()).unwrap();
+        let key = AccountKey::mldsa44(pk);
+        (key.address(), key.encode())
     }
 
     #[test]
@@ -5781,7 +6282,7 @@ mod tests {
         assert!(MethaloxChain::from_state(good_state.clone(), founder.clone()).is_ok());
 
         let mut tampered = good_state;
-        let entry = tampered.balances.get_mut(&founder).unwrap().get_mut("XSX").unwrap();
+        let entry = tampered.balances.get_mut(&validator_id_from_pubkey_hex(&founder)).unwrap().get_mut("XSX").unwrap();
         entry.0 = entry.0.checked_add(1).unwrap();
         assert!(MethaloxChain::from_state(tampered, founder).is_err());
     }
@@ -5916,9 +6417,10 @@ mod tests {
         assert!(rebuilt.xsx_circulating >= 21_000_000_000);
 
         let mut tampered_snapshot = chain_with_founder(&founder, sk);
-        let (balance, nonce) = tampered_snapshot.balance_of(&founder, "XSX");
-        MethaloxChain::get_balance_mut(&mut tampered_snapshot.balances, &founder, "XSX").0 = balance - 1;
-        MethaloxChain::get_balance_mut(&mut tampered_snapshot.balances, &founder, "XSX").1 = nonce;
+        let founder_account = validator_id_from_pubkey_hex(&founder);
+        let (balance, nonce) = tampered_snapshot.balance_of(&founder_account, "XSX");
+        MethaloxChain::get_balance_mut(&mut tampered_snapshot.balances, &founder_account, "XSX").0 = balance - 1;
+        MethaloxChain::get_balance_mut(&mut tampered_snapshot.balances, &founder_account, "XSX").1 = nonce;
         assert!(rebuild_and_verify_saved_chain(tampered_snapshot).is_err());
     }
 
@@ -5927,7 +6429,8 @@ mod tests {
         let (founder, sk) = test_keypair();
         let c = chain_with_founder(&founder, sk);
         let mut tx = Transaction {
-            from: founder.clone(),
+            from: mldsa_account(&founder).0,
+            public_key: mldsa_account(&founder).1,
             to: founder.clone(),
             amount: 1,
             kind: TransactionKind::Transfer,
@@ -5937,10 +6440,13 @@ mod tests {
             commitment: String::new(),
             blinding_factor: 0,
             asset: "XSX".into(),
-            chain_id: "wrong-chain".into(),
         };
-        tx = sign_tx(&sk, tx);
+        // signed for the methalox-v11 network: the chain id lives in the signing domain
+        let foreign = tx_signing_bytes("methalox-v11", &tx).unwrap();
+        tx.signature = raw_signature(SigningScheme::MlDsa44, Some(&sk), None, &foreign);
         assert!(c.validate_tx(&tx).is_err());
+        tx = sign_tx(&sk, tx);
+        assert!(c.validate_tx(&tx).is_ok());
     }
 
     #[test]
@@ -5948,11 +6454,13 @@ mod tests {
         let (founder, sk) = test_keypair();
         let chain = chain_with_founder(&founder, sk);
         let tx = Transaction {
-            from: founder.clone(), to: founder.clone(), amount: 10,
+            from: mldsa_account(&founder).0,
+            public_key: mldsa_account(&founder).1,
+            to: founder.clone(), amount: 10,
             kind: TransactionKind::Stake { amount: 9, vrf_pubkey: vec![] },
             signature: Vec::new(), timestamp: now_secs(), nonce: 1,
             commitment: String::new(), blinding_factor: 0,
-            asset: "XSX".into(), chain_id: CHAIN_ID.into(),
+            asset: "XSX".into(),
         };
         let tx = sign_tx(&sk, tx);
         assert!(chain.validate_tx(&tx).is_err());
@@ -5968,6 +6476,7 @@ mod tests {
         for i in 0..70 {
             txs.push(Transaction {
                 from: format!("x{i}"),
+                public_key: Vec::new(),
                 to: format!("y{i}"),
                 amount: 1,
                 kind: TransactionKind::Transfer,
@@ -5977,7 +6486,6 @@ mod tests {
                 commitment: String::new(),
                 blinding_factor: 0,
                 asset: "XSX".into(),
-                chain_id: CHAIN_ID.into(),
             });
         }
         let mut block = Block {
@@ -6018,7 +6526,8 @@ mod tests {
         let (founder, sk) = test_keypair();
         let c = chain_with_founder(&founder, sk);
         let mut tx1 = Transaction {
-            from: founder.clone(),
+            from: mldsa_account(&founder).0,
+            public_key: mldsa_account(&founder).1,
             to: founder.clone(),
             amount: 1,
             kind: TransactionKind::Transfer,
@@ -6028,7 +6537,6 @@ mod tests {
             commitment: String::new(),
             blinding_factor: 0,
             asset: "XSX".into(),
-            chain_id: CHAIN_ID.into(),
         };
         tx1 = sign_tx(&sk, tx1);
         let mut tx2 = tx1.clone();
@@ -6060,7 +6568,8 @@ mod tests {
         let (founder, sk) = test_keypair();
         let c = chain_with_founder(&founder, sk);
         let mut tx_a = Transaction {
-            from: founder.clone(),
+            from: mldsa_account(&founder).0,
+            public_key: mldsa_account(&founder).1,
             to: founder.clone(),
             amount: 10,
             kind: TransactionKind::Transfer,
@@ -6070,7 +6579,6 @@ mod tests {
             commitment: String::new(),
             blinding_factor: 0,
             asset: "XSX".into(),
-            chain_id: CHAIN_ID.into(),
         };
         tx_a = sign_tx(&sk, tx_a);
         let mut tx_b = tx_a.clone();
@@ -6118,8 +6626,9 @@ mod tests {
         let (address, sk) = test_keypair();
         let mut chain = chain_with_founder(&address, sk);
         let validator_id = validator_id_from_pubkey_hex(&address);
-        chain.staked.insert(validator_id, 42_000);
-        assert_eq!(chain.stake_of_address(&address), 42_000);
+        chain.staked.insert(validator_id.clone(), 42_000);
+        assert_eq!(chain.stake_of_address(&validator_id), 42_000);
+        assert_eq!(chain.stake_of_address(&address), 0, "raw public key hex is not an address");
         assert_eq!(chain.stake_of_address("not-hex"), 0);
     }
 
@@ -6129,86 +6638,487 @@ mod tests {
         let mut c = MethaloxChain::new_with_founder(founder.clone(), founder.clone());
         c.validator_sk = Some(sk);
         c.create_block_if_leader().expect("sole staker should produce");
-        assert!(c.balance_of(&founder, "XSX").0 > 21_000_000_000u64);
+        // validator id == ML-DSA-44 account address, so the reward is directly spendable
         let vid = validator_id_from_pubkey_hex(&founder);
-        assert_eq!(c.balance_of(&vid, "XSX").0, 0);
+        assert_eq!(vid, c.founder_account());
+        assert!(c.balance_of(&vid, "XSX").0 > 21_000_000_000u64);
+        assert_eq!(c.balance_of(&founder, "XSX").0, 0);
     }
 
-    fn transfer(from: &str, to: &str, amount: u64, nonce: u64) -> Transaction {
-        new_xsx_transaction(from, to, amount, TransactionKind::Transfer, nonce)
+    // ───────────── v13.5 signing modes, field order, chain ID ─────────────
+
+    fn signer_for(scheme: SigningScheme) -> AccountSigner {
+        let (mldsa_pk, mldsa_sk) = if scheme.has_mldsa() {
+            let (pk, sk) = mldsa44::keypair();
+            (Some(pk), Some(sk))
+        } else {
+            (None, None)
+        };
+        let (secp_pk, secp_sk) = if scheme.has_secp256k1() {
+            let sk = generate_secp256k1_secret();
+            (Some(secp256k1::PublicKey::from_secret_key(secp256k1::SECP256K1, &sk)), Some(sk))
+        } else {
+            (None, None)
+        };
+        AccountSigner { key: AccountKey::from_parts(scheme, mldsa_pk, secp_pk).unwrap(), mldsa_secret: mldsa_sk, secp_secret: secp_sk }
     }
 
-    #[test]
-    fn client_sign_transaction_matches_node_verification() {
-        // The `transfer` / `stake` / `loadgen` CLI path must sign exactly what validate_tx checks.
+    /// Founder-led chain in which `address` holds 1,000,000 XSX (test-only direct credit).
+    fn funded_chain(address: &str) -> MethaloxChain {
         let (founder, sk) = test_keypair();
-        let c = chain_with_founder(&founder, sk);
-        let mut tx = new_xsx_transaction(&founder, &founder, 5_000,
-            TransactionKind::Stake { amount: 5_000, vrf_pubkey: Vec::new() }, 1);
-        sign_transaction(&mut tx, &sk).unwrap();
+        let mut c = chain_with_founder(&founder, sk);
+        MethaloxChain::get_balance_mut(&mut c.balances, address, "XSX").0 = 1_000_000;
+        c
+    }
+
+    fn signed_transfer(signer: &AccountSigner, amount: u64, nonce: u64) -> Transaction {
+        let mut tx = new_xsx_transaction(&signer.key, "recipient", amount, TransactionKind::Transfer, nonce);
+        sign_transaction(&mut tx, signer, None).unwrap();
+        tx
+    }
+
+    /// Build a tagged signature from arbitrary secrets WITHOUT the signer's self-check, so tests
+    /// can present wrong-key signatures to the node.
+    fn raw_signature(scheme: SigningScheme, mldsa: Option<&mldsa44::SecretKey>, secp: Option<&secp256k1::SecretKey>, signing_bytes: &[u8]) -> Vec<u8> {
+        let mut out = vec![scheme.tag()];
+        if let Some(sk) = mldsa {
+            out.extend_from_slice(mldsa44::detached_sign(signing_bytes, sk).as_bytes());
+        }
+        if let Some(sk) = secp {
+            let msg = secp256k1::Message::from_digest(secp256k1_tx_digest(signing_bytes));
+            out.extend_from_slice(&secp256k1::SECP256K1.sign_ecdsa(&msg, sk).serialize_compact());
+        }
+        out
+    }
+
+    /// s' = n − s : the high-S twin of a (low-S) compact secp256k1 signature.
+    fn high_s_twin(compact: &[u8]) -> Vec<u8> {
+        let n = secp256k1::constants::CURVE_ORDER;
+        let mut out = compact.to_vec();
+        let mut borrow = 0i16;
+        for i in (0..32).rev() {
+            let v = n[i] as i16 - compact[32 + i] as i16 - borrow;
+            borrow = if v < 0 { 1 } else { 0 };
+            out[32 + i] = (v + 256 * borrow) as u8;
+        }
+        out
+    }
+
+    fn check_accept(scheme: SigningScheme) {
+        let signer = signer_for(scheme);
+        let mut c = funded_chain(&signer.key.address());
+        let tx = signed_transfer(&signer, 1_000, 1);
+        assert_eq!(tx.public_key.len(), scheme.public_key_len());
+        assert_eq!(tx.signature.len(), scheme.signature_len());
+        assert_eq!(tx.public_key[0], scheme.tag());
+        assert_eq!(tx.signature[0], scheme.tag());
         assert_eq!(c.validate_tx(&tx), Ok(()));
-        // Re-signing is idempotent in shape (signature field is cleared before signing).
-        sign_transaction(&mut tx, &sk).unwrap();
+        assert!(c.validate_block_txs_on_tip(std::slice::from_ref(&tx)));
+        assert_eq!(c.push_mempool(tx), Ok(()));
+    }
+
+    fn check_wrong_key(scheme: SigningScheme) {
+        let signer = signer_for(scheme);
+        let other = signer_for(scheme);
+        let c = funded_chain(&signer.key.address());
+        let mut tx = new_xsx_transaction(&signer.key, "recipient", 1_000, TransactionKind::Transfer, 1);
+        let bytes = tx_signing_bytes(CHAIN_ID, &tx).unwrap();
+        // every part signed by the wrong key
+        tx.signature = raw_signature(scheme, other.mldsa_secret.as_ref(), other.secp_secret.as_ref(), &bytes);
+        assert!(c.validate_tx(&tx).unwrap_err().contains("invalid"), "{scheme:?}");
+        assert!(!c.validate_block_txs_on_tip(std::slice::from_ref(&tx)));
+        if scheme == SigningScheme::Dual {
+            // one correct half is not enough: wrong ML-DSA half, then wrong secp256k1 half
+            tx.signature = raw_signature(scheme, other.mldsa_secret.as_ref(), signer.secp_secret.as_ref(), &bytes);
+            assert_eq!(c.validate_tx(&tx), Err("invalid ML-DSA-44 signature".to_string()));
+            tx.signature = raw_signature(scheme, signer.mldsa_secret.as_ref(), other.secp_secret.as_ref(), &bytes);
+            assert_eq!(c.validate_tx(&tx), Err("invalid secp256k1 signature".to_string()));
+        }
+    }
+
+    fn check_tampered_field(scheme: SigningScheme) {
+        let signer = signer_for(scheme);
+        let c = funded_chain(&signer.key.address());
+        let tx = signed_transfer(&signer, 1_000, 1);
+        let mut amount = tx.clone();
+        amount.amount = 999;
+        let mut to = tx.clone();
+        to.to = "attacker".into();
+        let mut ts = tx.clone();
+        ts.timestamp += 1;
+        let mut asset = tx.clone();
+        asset.asset = "PRIVATE_ANCHOR".into();
+        for t in [amount, to, ts, asset] {
+            assert!(c.validate_tx(&t).unwrap_err().starts_with("invalid"), "{scheme:?}");
+        }
+    }
+
+    fn check_cross_chain_replay(scheme: SigningScheme) {
+        let signer = signer_for(scheme);
+        let c = funded_chain(&signer.key.address());
+        let mut tx = new_xsx_transaction(&signer.key, "recipient", 1_000, TransactionKind::Transfer, 1);
+        // signed for the old methalox-v11 network
+        let foreign = tx_signing_bytes("methalox-v11", &tx).unwrap();
+        tx.signature = signer.sign(&foreign, None).unwrap();
+        assert!(c.validate_tx(&tx).unwrap_err().starts_with("invalid"), "{scheme:?}");
+        // 13.4-style payload (bare bincode, no domain / chain id)
+        tx.signature.clear();
+        let legacy = bincode::serialize(&tx).unwrap();
+        tx.signature = raw_signature(scheme, signer.mldsa_secret.as_ref(), signer.secp_secret.as_ref(), &legacy);
+        assert!(c.validate_tx(&tx).unwrap_err().starts_with("invalid"), "{scheme:?}");
+    }
+
+    fn check_address_mismatch(scheme: SigningScheme) {
+        let signer = signer_for(scheme);
+        let other = signer_for(scheme);
+        let c = funded_chain(&other.key.address());
+        // validly signed by `signer`, but claims to spend from `other`'s funded address
+        let mut tx = new_xsx_transaction(&signer.key, "recipient", 1_000, TransactionKind::Transfer, 1);
+        tx.from = other.key.address();
+        tx.signature = raw_signature(scheme, signer.mldsa_secret.as_ref(), signer.secp_secret.as_ref(), &tx_signing_bytes(CHAIN_ID, &tx).unwrap());
+        assert!(c.validate_tx(&tx).unwrap_err().contains("does not match public_key"), "{scheme:?}");
+    }
+
+    fn check_scheme_tag_confusion(scheme: SigningScheme) {
+        let signer = signer_for(scheme);
+        let c = funded_chain(&signer.key.address());
+        let tx = signed_transfer(&signer, 1_000, 1);
+        for bad_tag in [0x00u8, 0x01, 0x02, 0x03, 0x04, 0xff].into_iter().filter(|t| *t != scheme.tag()) {
+            let mut wrong_sig_tag = tx.clone();
+            wrong_sig_tag.signature[0] = bad_tag;
+            assert!(c.validate_tx(&wrong_sig_tag).is_err(), "{scheme:?} sig tag {bad_tag:#x}");
+            let mut wrong_key_tag = tx.clone();
+            wrong_key_tag.public_key[0] = bad_tag;
+            assert!(c.validate_tx(&wrong_key_tag).is_err(), "{scheme:?} key tag {bad_tag:#x}");
+        }
+        let mut trailing_sig = tx.clone();
+        trailing_sig.signature.push(0);
+        assert!(c.validate_tx(&trailing_sig).unwrap_err().contains("exactly"));
+        let mut trailing_key = tx.clone();
+        trailing_key.public_key.push(0);
+        assert!(c.validate_tx(&trailing_key).unwrap_err().contains("exactly"));
+        let mut untagged = tx.clone();
+        untagged.public_key.remove(0);
+        assert!(c.validate_tx(&untagged).is_err());
+        let mut empty = tx;
+        empty.signature.clear();
+        assert!(c.validate_tx(&empty).is_err());
+    }
+
+    macro_rules! signing_mode_suite {
+        ($name:ident, $scheme:expr) => {
+            mod $name {
+                use super::*;
+                #[test] fn accepts_valid_transfer() { check_accept($scheme) }
+                #[test] fn rejects_wrong_key() { check_wrong_key($scheme) }
+                #[test] fn rejects_tampered_field() { check_tampered_field($scheme) }
+                #[test] fn rejects_cross_chain_replay() { check_cross_chain_replay($scheme) }
+                #[test] fn rejects_address_mismatch() { check_address_mismatch($scheme) }
+                #[test] fn rejects_scheme_tag_confusion() { check_scheme_tag_confusion($scheme) }
+            }
+        };
+    }
+    signing_mode_suite!(mode_mldsa44, SigningScheme::MlDsa44);
+    signing_mode_suite!(mode_secp256k1, SigningScheme::Secp256k1);
+    signing_mode_suite!(mode_dual, SigningScheme::Dual);
+
+    #[test]
+    fn dual_signature_missing_either_half_is_rejected() {
+        let signer = signer_for(SigningScheme::Dual);
+        let c = funded_chain(&signer.key.address());
+        let tx = signed_transfer(&signer, 1_000, 1);
+        let (mldsa_half, secp_half) = tx.signature[1..].split_at(MLDSA44_SIGNATURE_BYTES);
+        let mut only_mldsa = tx.clone();
+        only_mldsa.signature = [&[0x03u8][..], mldsa_half].concat();
+        let mut only_secp = tx.clone();
+        only_secp.signature = [&[0x03u8][..], secp_half].concat();
+        let mut mldsa_as_mode_a = tx.clone();
+        mldsa_as_mode_a.signature = [&[0x01u8][..], mldsa_half].concat();
+        let mut secp_as_mode_b = tx.clone();
+        secp_as_mode_b.signature = [&[0x02u8][..], secp_half].concat();
+        let mut zeroed_secp = tx.clone();
+        zeroed_secp.signature = [&[0x03u8][..], mldsa_half, &[0u8; 64][..]].concat();
+        for bad in [only_mldsa, only_secp, mldsa_as_mode_a, secp_as_mode_b, zeroed_secp] {
+            assert!(c.validate_tx(&bad).is_err());
+            assert!(!c.validate_block_txs_on_tip(std::slice::from_ref(&bad)));
+        }
         assert_eq!(c.validate_tx(&tx), Ok(()));
     }
 
     #[test]
-    fn mldsa44_signed_transfer_is_accepted_positive_control() {
-        let (founder, sk) = test_keypair();
-        let c = chain_with_founder(&founder, sk);
-        let tx = sign_tx(&sk, transfer(&founder, "recipient", 1_000, 1));
-        assert_eq!(tx.signature.len(), mldsa44::signature_bytes());
-        assert_eq!(c.validate_tx(&tx), Ok(()));
+    fn high_s_secp256k1_signatures_are_rejected() {
+        for scheme in [SigningScheme::Secp256k1, SigningScheme::Dual] {
+            let signer = signer_for(scheme);
+            let c = funded_chain(&signer.key.address());
+            let tx = signed_transfer(&signer, 1_000, 1);
+            let split = tx.signature.len() - SECP256K1_SIGNATURE_BYTES;
+            let twin = high_s_twin(&tx.signature[split..]);
+            // the twin really is the same ECDSA signature in high-S form
+            let mut normalized = secp256k1::ecdsa::Signature::from_compact(&twin).unwrap();
+            normalized.normalize_s();
+            assert_eq!(&normalized.serialize_compact()[..], &tx.signature[split..]);
+            let mut high = tx.clone();
+            high.signature.truncate(split);
+            high.signature.extend_from_slice(&twin);
+            assert_eq!(c.validate_tx(&high), Err("high-S secp256k1 signature rejected (low-S required)".to_string()), "{scheme:?}");
+            // and an externally supplied high-S card signature is refused client-side too
+            let bytes = tx_signing_bytes(CHAIN_ID, &tx).unwrap();
+            let hw = AccountSigner { key: signer.key, mldsa_secret: signer.mldsa_secret, secp_secret: None };
+            assert!(hw.sign(&bytes, Some(&twin)).is_err());
+        }
     }
 
     #[test]
-    fn tampered_amount_after_signing_is_rejected() {
-        let (founder, sk) = test_keypair();
-        let c = chain_with_founder(&founder, sk);
-        let mut tx = sign_tx(&sk, transfer(&founder, "recipient", 1_000, 1));
-        tx.amount = 999_999;
-        assert_eq!(c.validate_tx(&tx), Err("Invalid signature".to_string()));
+    fn same_keys_under_another_mode_give_another_address() {
+        let dual = signer_for(SigningScheme::Dual);
+        let mldsa_only = AccountKey::mldsa44(dual.key.mldsa.unwrap());
+        let secp_only = AccountKey::from_parts(SigningScheme::Secp256k1, None, dual.key.secp).unwrap();
+        let addresses: HashSet<String> = [dual.key.address(), mldsa_only.address(), secp_only.address()].into_iter().collect();
+        assert_eq!(addresses.len(), 3);
+        // a valid ML-DSA-only signature cannot spend the dual account's address
+        let c = funded_chain(&dual.key.address());
+        let mut tx = new_xsx_transaction(&mldsa_only, "recipient", 1_000, TransactionKind::Transfer, 1);
+        tx.from = dual.key.address();
+        tx.signature = raw_signature(SigningScheme::MlDsa44, dual.mldsa_secret.as_ref(), None, &tx_signing_bytes(CHAIN_ID, &tx).unwrap());
+        assert!(c.validate_tx(&tx).unwrap_err().contains("does not match public_key"));
     }
 
     #[test]
-    fn signature_from_other_ml_dsa_key_is_rejected() {
-        let (founder, sk) = test_keypair();
-        let (_other_pk, other_sk) = test_keypair();
-        let c = chain_with_founder(&founder, sk);
-        let tx = sign_tx(&other_sk, transfer(&founder, "recipient", 1_000, 1));
-        assert_eq!(c.validate_tx(&tx), Err("Invalid signature".to_string()));
-    }
-
-    #[test]
-    fn chain_id_is_bound_into_signed_payload() {
-        // Sign for another chain, then relabel the tx as ours: the explicit chain-id check
-        // passes, so only the signature binding can reject it.
-        let (founder, sk) = test_keypair();
-        let c = chain_with_founder(&founder, sk);
-        let mut tx = transfer(&founder, "recipient", 1_000, 1);
-        tx.chain_id = "methalox-other-net".into();
-        let mut tx = sign_tx(&sk, tx);
-        tx.chain_id = CHAIN_ID.into();
-        assert_eq!(c.validate_tx(&tx), Err("Invalid signature".to_string()));
+    fn only_mldsa44_accounts_can_stake() {
+        for scheme in [SigningScheme::MlDsa44, SigningScheme::Secp256k1, SigningScheme::Dual] {
+            let signer = signer_for(scheme);
+            let c = funded_chain(&signer.key.address());
+            let mut tx = new_xsx_transaction(&signer.key, &signer.key.address(), 5_000,
+                TransactionKind::Stake { amount: 5_000, vrf_pubkey: Vec::new() }, 1);
+            sign_transaction(&mut tx, &signer, None).unwrap();
+            let result = c.validate_tx(&tx);
+            if scheme == SigningScheme::MlDsa44 {
+                assert_eq!(result, Ok(()));
+                assert_eq!(stake_registration(&tx).map(|(vid, _)| vid), Some(signer.key.address()));
+            } else {
+                assert!(result.unwrap_err().contains("only ML-DSA-44 accounts can stake"), "{scheme:?}");
+            }
+        }
     }
 
     #[test]
     fn transaction_field_order_is_frozen() {
         // bincode signs fields in declaration order, so reordering fields is a silent hard fork.
-        let tx = transfer("A", "B", 7, 1);
+        let signer = signer_for(SigningScheme::Secp256k1);
+        let tx = new_xsx_transaction(&signer.key, "B", 7, TransactionKind::Transfer, 1);
         let json = serde_json::to_string(&tx).unwrap();
         let order = [
-            "\"from\"", "\"to\"", "\"amount\"", "\"kind\"", "\"signature\"", "\"timestamp\"",
-            "\"nonce\"", "\"commitment\"", "\"blinding_factor\"", "\"asset\"", "\"chain_id\"",
+            "\"from\"", "\"public_key\"", "\"to\"", "\"amount\"", "\"kind\"", "\"signature\"",
+            "\"timestamp\"", "\"nonce\"", "\"commitment\"", "\"blinding_factor\"", "\"asset\"",
         ];
         let positions: Vec<usize> = order.iter().map(|k| json.find(k).expect(k)).collect();
         assert!(positions.windows(2).all(|w| w[0] < w[1]), "field order changed: {json}");
-        // bincode layout starts with `from` (u64 length prefix + bytes), then `to`.
+        assert!(!json.contains("chain_id"), "chain_id must live in the signing domain, not the struct");
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value.as_object().unwrap().len(), 11, "unexpected field count: {json}");
+        // bincode layout: from (u64 len + 64 hex chars), then public_key (u64 len + 34 bytes), then to.
         let bytes = bincode::serialize(&tx).unwrap();
-        assert_eq!(&bytes[0..8], &1u64.to_le_bytes());
-        assert_eq!(bytes[8], b'A');
-        assert_eq!(&bytes[9..17], &1u64.to_le_bytes());
-        assert_eq!(bytes[17], b'B');
+        assert_eq!(&bytes[0..8], &64u64.to_le_bytes());
+        assert_eq!(&bytes[8..72], tx.from.as_bytes());
+        assert_eq!(&bytes[72..80], &34u64.to_le_bytes());
+        assert_eq!(&bytes[80..114], &tx.public_key[..]);
+        assert_eq!(&bytes[114..122], &1u64.to_le_bytes());
+        assert_eq!(bytes[122], b'B');
+    }
+
+    #[test]
+    fn signing_bytes_bind_domain_and_length_prefixed_chain_id() {
+        let signer = signer_for(SigningScheme::MlDsa44);
+        let mut tx = signed_transfer(&signer, 5, 1);
+        let bytes = tx_signing_bytes(CHAIN_ID, &tx).unwrap();
+        assert!(bytes.starts_with(b"METHALOX-TX-V13\0"));
+        let rest = &bytes[TX_SIGNING_DOMAIN.len()..];
+        assert_eq!(&rest[..8], &(CHAIN_ID.len() as u64).to_le_bytes());
+        assert_eq!(&rest[8..8 + CHAIN_ID.len()], CHAIN_ID.as_bytes());
+        tx.signature.clear();
+        assert_eq!(&rest[8 + CHAIN_ID.len()..], &bincode::serialize(&tx).unwrap()[..]);
+        // the signature field itself is excluded from what is signed
+        let mut resigned = tx.clone();
+        resigned.signature = vec![9; 10];
+        assert_eq!(tx_signing_bytes(CHAIN_ID, &resigned).unwrap(), bytes);
+    }
+
+    #[test]
+    fn chain_id_and_version_labels() {
+        assert_eq!(CHAIN_ID, "methalox-v13");
+        assert_eq!(NODE_VERSION, "13.5.0");
+        assert_eq!(NODE_VERSION, env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn legacy_and_foreign_state_files_are_rejected() {
+        let (founder, sk) = test_keypair();
+        let chain = chain_with_founder(&founder, sk);
+        let state = PersistedChainState { base: chain.to_state(), format_version: STATE_FORMAT_VERSION, anchored_private_txs: HashSet::new() };
+        let encoded = encode_state_file(&state).unwrap();
+        assert!(encoded.starts_with(b"METHALOX-STATE-V13\0"));
+        assert!(decode_state_file(&encoded).is_ok());
+        // a 13.4-style file: bare bincode with no magic
+        assert!(matches!(decode_state_file(&bincode::serialize(&state).unwrap()), Err(StateFileError::Foreign)));
+        // magic but truncated body
+        assert!(matches!(decode_state_file(&encoded[..encoded.len() / 2]), Err(StateFileError::Corrupt(_))));
+        // snapshot labelled with the old chain id or format version
+        let mut old_chain = chain.to_state();
+        old_chain.chain_id = "methalox-v11".into();
+        assert!(MethaloxChain::from_state(old_chain, founder.clone()).err().expect("old chain id accepted").contains("chain_id mismatch"));
+        let mut old_format = chain.to_state();
+        old_format.format_version = 12;
+        assert!(MethaloxChain::from_state(old_format, founder).err().expect("old format accepted").contains("format_version"));
+    }
+
+    #[test]
+    fn blocks_hashed_or_signed_for_the_old_network_are_rejected() {
+        let (founder, sk) = test_keypair();
+        let c = chain_with_founder(&founder, sk);
+        let last = c.blocks.last().unwrap().clone();
+        let mut block = Block {
+            index: last.index + 1, timestamp: now_secs(), transactions: vec![], prev_hash: last.hash.clone(),
+            hash: String::new(), validator_signature: Vec::new(), validator: validator_id_from_pubkey_hex(&founder),
+            fees_collected: BTreeMap::new(), vrf_proof: vec![], vrf_output: vec![],
+        };
+        // 13.4 hash: SHA-256(bincode(header)) without the v13 domain / chain id
+        let mut temp = block.clone();
+        temp.hash = String::new();
+        let legacy_hash = hex::encode(Sha256::digest(bincode::serialize(&temp).unwrap()));
+        assert_ne!(legacy_hash, MethaloxChain::hash_block(&block));
+        block.hash = legacy_hash;
+        block.validator_signature = MethaloxChain::sign_block_hash(&block.hash, &sk);
+        assert!(!c.validate_block(&block));
+        // correct hash but 13.4-style signature over the bare hash
+        block.hash = MethaloxChain::hash_block(&block);
+        block.validator_signature = mldsa44::detached_sign(block.hash.as_bytes(), &sk).as_bytes().to_vec();
+        assert!(!c.verify_block_signature(&block));
+        block.validator_signature = MethaloxChain::sign_block_hash(&block.hash, &sk);
+        assert!(c.verify_block_signature(&block));
+        // genesis differs from the 13.4 genesis for the same founder
+        let g = &c.blocks[0];
+        let mut gt = g.clone();
+        gt.hash = String::new();
+        assert_ne!(hex::encode(Sha256::digest(bincode::serialize(&gt).unwrap())), g.hash);
+    }
+
+    #[test]
+    fn account_dirs_for_every_mode_and_hardware_card_flow() {
+        let root = std::env::temp_dir().join(format!("methalox-acct-test-{}-{}", std::process::id(), now_secs()));
+        for mode in ["mldsa44", "secp256k1", "dual"] {
+            let dir = root.join(mode);
+            cmd_keygen(mode, dir.to_str().unwrap(), None).unwrap();
+            assert!(cmd_keygen(mode, dir.to_str().unwrap(), None).is_err(), "must not overwrite");
+            let signer = load_account_dir(&dir).unwrap();
+            assert_eq!(signer.key.scheme.name(), mode);
+            let c = funded_chain(&signer.key.address());
+            assert_eq!(c.validate_tx(&signed_transfer(&signer, 10, 1)), Ok(()));
+        }
+        // a secret that does not match account.pub is refused
+        fs::copy(root.join("dual/secp256k1.sk"), root.join("secp256k1/secp256k1.sk.other")).unwrap();
+        fs::remove_file(root.join("secp256k1/secp256k1.sk")).unwrap();
+        fs::rename(root.join("secp256k1/secp256k1.sk.other"), root.join("secp256k1/secp256k1.sk")).unwrap();
+        assert!(load_account_dir(&root.join("secp256k1")).err().expect("mismatched secret accepted").contains("does not match"));
+        // hardware card: only the card's public key is imported; the signature comes from outside
+        let card_sk = generate_secp256k1_secret();
+        let card_pk = secp256k1::PublicKey::from_secret_key(secp256k1::SECP256K1, &card_sk);
+        let card_dir = root.join("dual-card");
+        cmd_keygen("dual", card_dir.to_str().unwrap(), Some(&hex::encode(card_pk.serialize()))).unwrap();
+        assert!(!card_dir.join(ACCOUNT_SECP256K1_SECRET_FILE).exists());
+        let signer = load_account_dir(&card_dir).unwrap();
+        let c = funded_chain(&signer.key.address());
+        let mut tx = new_xsx_transaction(&signer.key, "recipient", 10, TransactionKind::Transfer, 1);
+        assert!(sign_transaction(&mut tx, &signer, None).unwrap_err().contains("hardware card"));
+        let digest = secp256k1_tx_digest(&tx_signing_bytes(CHAIN_ID, &tx).unwrap());
+        let card_sig = secp256k1::SECP256K1.sign_ecdsa(&secp256k1::Message::from_digest(digest), &card_sk).serialize_compact();
+        sign_transaction(&mut tx, &signer, Some(&card_sig)).unwrap();
+        assert_eq!(c.validate_tx(&tx), Ok(()));
+        assert!(cmd_keygen("mldsa44", root.join("x").to_str().unwrap(), Some(&hex::encode(card_pk.serialize()))).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn private_sign_only_signs_private_transfer_payloads() {
+        let (pk, sk) = mldsa44::keypair();
+        let mut request = PrivateTransferRequest {
+            domain_id: "bank-a".into(), from: "alice".into(), to: "bob".into(), asset: "USD".into(),
+            amount: 250, nonce: 1, timestamp: now_secs(), memo: String::new(), disclosure_readers: vec![], signature: vec![],
+        };
+        let payload = request.signing_bytes().unwrap();
+        let (decoded, sig) = private_request_signature(&sk, &payload).unwrap();
+        assert_eq!((decoded.2.as_str(), decoded.5), ("alice", 250));
+        request.signature = sig;
+        let detached = mldsa44::DetachedSignature::from_bytes(&request.signature).unwrap();
+        assert!(mldsa44::verify_detached_signature(&detached, &payload, &pk).is_ok());
+        // public tx signing bytes, block bytes, trailing bytes and foreign versions are refused
+        let signer = signer_for(SigningScheme::MlDsa44);
+        let tx = signed_transfer(&signer, 5, 1);
+        assert!(private_request_signature(&sk, &tx_signing_bytes(CHAIN_ID, &tx).unwrap()).is_err());
+        assert!(private_request_signature(&sk, &[payload.clone(), vec![0]].concat()).is_err());
+        let mut tuple: PrivateRequestSigningTuple = bincode::deserialize(&payload).unwrap();
+        tuple.0 = "other-protocol".into();
+        assert!(private_request_signature(&sk, &bincode::serialize(&tuple).unwrap()).is_err());
+    }
+
+    /// Single-core verification speed. Run with
+    /// `cargo test --release -- --ignored bench_ --nocapture --test-threads=1`.
+    #[test]
+    #[ignore]
+    fn bench_signature_verification_single_core() {
+        const N: u32 = 2_000;
+        let (pk, sk) = mldsa44::keypair();
+        let msg = vec![7u8; 4_000];
+        let sig = mldsa44::detached_sign(&msg, &sk);
+        let t = std::time::Instant::now();
+        for _ in 0..N {
+            assert!(mldsa44::verify_detached_signature(&sig, std::hint::black_box(&msg), &pk).is_ok());
+        }
+        let mldsa = N as f64 / t.elapsed().as_secs_f64();
+        let t = std::time::Instant::now();
+        for _ in 0..N {
+            std::hint::black_box(mldsa44::detached_sign(&msg, &sk));
+        }
+        let mldsa_sign = N as f64 / t.elapsed().as_secs_f64();
+        let mut rows = vec![format!("BENCH raw ML-DSA-44 verify: {mldsa:.0}/s, sign: {mldsa_sign:.0}/s ({N} iterations)")];
+        for scheme in [SigningScheme::MlDsa44, SigningScheme::Secp256k1, SigningScheme::Dual] {
+            let signer = signer_for(scheme);
+            let tx = signed_transfer(&signer, 1, 1);
+            let t = std::time::Instant::now();
+            for _ in 0..N {
+                assert!(verify_tx_stateless(std::hint::black_box(&tx)).is_ok());
+            }
+            let rate = N as f64 / t.elapsed().as_secs_f64();
+            rows.push(format!("BENCH full tx stateless verify {}: {rate:.0}/s, tx {} bytes", scheme.name(), bincode::serialized_size(&tx).unwrap()));
+        }
+        for r in rows { println!("{r}"); }
+    }
+
+    #[test]
+    fn block_assembly_keeps_future_nonces_and_serves_one_tx_per_sender() {
+        // Regression (v13.4.x): when a sender's later-nonce tx sat ahead of its next-nonce tx in
+        // the pool, block assembly silently dropped it, leaving a nonce gap that stalled the
+        // account's whole pending queue ("mempool expects N").
+        let (founder, sk) = test_keypair();
+        let mut c = chain_with_founder(&founder, sk);
+        let signer = AccountSigner { key: AccountKey::mldsa44(mldsa44::PublicKey::from_bytes(&hex::decode(&founder).unwrap()).unwrap()), mldsa_secret: Some(sk), secp_secret: None };
+        let other = signer_for(SigningScheme::Secp256k1);
+        MethaloxChain::get_balance_mut(&mut c.balances, &other.key.address(), "XSX").0 = 1_000_000;
+        let txs: Vec<Transaction> = (1..=5).map(|n| signed_transfer(&signer, 1, n)).collect();
+        for tx in &txs { c.push_mempool(tx.clone()).unwrap(); }
+        c.push_mempool(signed_transfer(&other, 1, 1)).unwrap();
+        // scramble arrival order: future nonces first
+        c.tx_pool.reverse();
+        let (chosen, remaining) = c.select_block_txs(c.tx_pool.clone());
+        let mut picked: Vec<(String, u64)> = chosen.iter().map(|t| (t.from.clone(), t.nonce)).collect();
+        picked.sort();
+        let mut expected = vec![(signer.key.address(), 1), (other.key.address(), 1)];
+        expected.sort();
+        assert_eq!(picked, expected);
+        assert_eq!(remaining.len(), 4, "nonces 2..=5 must stay pending");
+        // all five confirm over five consecutive blocks
+        for _ in 0..5 { c.create_block_if_leader().expect("sole staker should produce"); }
+        assert_eq!(c.balance_of(&signer.key.address(), "XSX").1, 5);
+        assert!(c.tx_pool.is_empty());
     }
 
     #[test]
@@ -6222,11 +7132,6 @@ mod tests {
         assert!(c.known_block(&tip));
         assert!(!c.known_block(&"00".repeat(32)));
     }
-
-    #[test]
-    fn version_labels_are_consistent() {
-        assert_eq!(NODE_VERSION, env!("CARGO_PKG_VERSION"));
-        assert_eq!(CHAIN_ID, "methalox-v11");
-    }
-
 }
+
+// יְהֹוָה יִרְאֶה
