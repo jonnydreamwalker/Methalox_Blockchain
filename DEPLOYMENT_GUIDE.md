@@ -1,4 +1,4 @@
-# MethaloxChain Node Deployment Guide (v13.5.0)
+# MethaloxChain Node Deployment Guide (v13.5.1)
 
 Experimental research node. No real value. See LEGAL_DISCLAIMER.md in the repository.
 
@@ -12,12 +12,16 @@ Experimental research node. No real value. See LEGAL_DISCLAIMER.md in the reposi
 
 ```bash
 cargo build --release        # binary: target/release/methalox
-cargo test                   # 67 unit tests
+cargo test                   # 70 unit tests
 ```
+
+## Founder key (13.5.1)
+
+The built-in founder is the owner's ML-DSA-44 public key (starts `f37c28bf3e3f4343`), whose v13.5 account address is `a36b07140ea2f0c4ba51a38f7857cdc15f9babea4f54dd8a6610eea0756cf782`. 13.5.1 replaces the wrong built-in key that 13.4.1 and 13.5.0 shipped. The default genesis hash is `1caf0800a4644a471f739aaddbbd7c3c298b2d60c6d58b6a1380af9480930ba5` (genesis fingerprint `1caf0800`). A state file written by a node with a different founder (including a 13.5.0 node on the default founder) is refused at startup with "saved founder key … does not match the configured founder" and is not modified. Start 13.5.1 with a fresh state file.
 
 ## This is a new network
 
-13.5.0 runs chain `methalox-v13`. It will not load a v11 / v12 / 13.4 `chain_state*.bin`
+13.5.1 runs chain `methalox-v13`. It will not load a v11 / v12 / 13.4 `chain_state*.bin`
 (the node stops with an explicit error and does not modify the file) and it will not talk to
 v11.5 or 13.4 nodes. Start 13.5 nodes with a fresh `METHALOX_STATE_FILE` (default
 `chain_state_v13.bin`). Keep old state files for the old network; do not delete them for this.
@@ -39,7 +43,7 @@ Never copy secret files, peer identities or `chain_state*.bin` into the reposito
 ## Follower node (default)
 
 ```bash
-export METHALOX_FOUNDER_ADDRESS=<founder ML-DSA-44 public key hex>   # identical on every peer
+export METHALOX_FOUNDER_ADDRESS=<founder ML-DSA-44 public key hex>   # identical on every peer; default: the built-in owner founder key (f37c28bf3e3f4343…)
 export METHALOX_STATE_FILE=$HOME/methalox/chain_state_v13.bin
 export METHALOX_PEER_KEY_FILE=$HOME/methalox/peer_identity.ed25519
 export METHALOX_PORT=4001
@@ -94,4 +98,4 @@ automatically with throwaway keys in `/tmp` that it deletes on exit.
 nohup ./target/release/methalox > methalox.log 2>&1 &
 ```
 
-**Last updated**: December 7, 2026
+**Last updated**: December 12, 2026

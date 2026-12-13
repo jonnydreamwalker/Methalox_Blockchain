@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Methalox v13.5.0 — local multi-node test harness (loopback only, throwaway keys).
+# Methalox v13.5.1 — local multi-node test harness (loopback only, throwaway keys).
 #
 # Phases:
 #   1. 3-node mesh (A producer, B+C followers) for PHASE1_SECS with ML-DSA-44 loadgen;

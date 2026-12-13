@@ -1,4 +1,4 @@
-# Methalox / XSX — v13.5.0
+# Methalox / XSX — v13.5.1
 
 Experimental hybrid Layer-1 **research** node in Rust: a public XSX chain with selectable
 per-account signing modes (ML-DSA-44 by default) and ML-DSA-44 signed blocks, plus private
@@ -8,7 +8,7 @@ anchored on the public chain. Research software only — no real value, not audi
 
 | | |
 |---|---|
-| Software version | `13.5.0` (`NODE_VERSION`, Cargo `version`) |
+| Software version | `13.5.1` (`NODE_VERSION`, Cargo `version`) |
 | Chain ID | `methalox-v13` (**new network** — v11.5 / v13.4 nodes and state files are rejected) |
 | Binary | `methalox` (built from `src/main.rs`) |
 | Account signing modes | `0x01` ML-DSA-44 (default) · `0x02` secp256k1 hardware card (**not quantum-safe**) · `0x03` dual (both required) |
@@ -29,7 +29,7 @@ Details (tag bytes, lengths, address, signing bytes) are in `WHITE_PAPER.md` §2
 
 ```bash
 cargo build --release          # 0 errors / 0 warnings
-cargo test                     # 67 unit tests (+1 ignored benchmark)
+cargo test                     # 70 unit tests (+1 ignored benchmark)
 cargo test --release -- --ignored bench_ --nocapture --test-threads=1   # signature-verify benchmark
 # binary: target/release/methalox   (or $CARGO_TARGET_DIR/release/methalox)
 ```
@@ -65,7 +65,7 @@ The node never accepts secret key bytes over RPC or P2P.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `METHALOX_FOUNDER_ADDRESS` | built-in founder pubkey | Founder's **ML-DSA-44 public key hex** (name kept for compatibility). Must be identical on every peer (genesis hash + gossip topics). |
+| `METHALOX_FOUNDER_ADDRESS` | built-in founder pubkey | Founder's **ML-DSA-44 public key hex** (name kept for compatibility). The built-in founder is the owner's ML-DSA-44 public key (starts `f37c28bf3e3f4343`), whose v13.5 account address is `a36b07140ea2f0c4ba51a38f7857cdc15f9babea4f54dd8a6610eea0756cf782`. 13.5.1 replaces the wrong built-in key that 13.4.1 and 13.5.0 shipped. A saved state file written for a different founder is refused at startup and left untouched. Must be identical on every peer (genesis hash + gossip topics). |
 | `METHALOX_NODE_ADDRESS` | `node_001` | This node's **ML-DSA-44 public key hex** for a producer (the `mldsa44_public_key=` line of `keygen`) |
 | `METHALOX_VALIDATOR_SECRET_FILE` | unset → follower | `<account_dir>/mldsa44.sk`; mode 600; must match `METHALOX_NODE_ADDRESS` |
 | `METHALOX_ENABLE_EXPERIMENTAL_POS` | unset → follower-only | Must be `1` to produce blocks |
@@ -111,7 +111,7 @@ JSON number array). Private (token-gated): `private_domain_*`.
 
 ## Documents
 
-- `WHITE_PAPER.md` — design as implemented in 13.5.0, including the signing-mode security statements
-- `CHANGELOG.md` — 13.4.1 → 13.5.0
+- `WHITE_PAPER.md` — design as implemented in 13.5.1, including the signing-mode security statements
+- `CHANGELOG.md` — 13.5.0 → 13.5.1 (and earlier)
 - `TEST_REPORT.md` — real build / unit / multi-node / throughput results
 - `DEPLOYMENT_GUIDE.md` — running a node and creating accounts

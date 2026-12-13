@@ -1,5 +1,30 @@
 # Changelog
 
+## 13.5.1 — December 12, 2026 (from 13.5.0)
+
+### Founder key
+- The built-in founder ML-DSA-44 public key is now the owner's key (generated offline on
+  December 6, 2026; used by v9/v10), replacing the wrong key shipped in 13.4.1 and 13.5.0.
+  Its v13.5 account address is `a36b07140ea2f0c4ba51a38f7857cdc15f9babea4f54dd8a6610eea0756cf782`
+  (legacy short address `13a3df12…2a93`).
+- Default genesis hash is now `1caf0800a4644a471f739aaddbbd7c3c298b2d60c6d58b6a1380af9480930ba5`
+  (fingerprint `1caf0800`), so the default gossip topics change with it. Chain ID stays `methalox-v13`.
+
+### State-file founder binding
+- Previously a saved state was replayed from the founder key recorded inside the file, so a state
+  written for one founder loaded under a node configured with another founder. `load_chain` now
+  restores through `restore_saved_state`, which refuses a file whose recorded founder differs from
+  the configured founder, and a file whose genesis block is not the genesis of the configured
+  founder (covering a blank or rewritten founder field). The refused file is left untouched.
+
+### Tests
+- 67 → 70 unit tests: `builtin_founder_key_has_the_owners_v13_address`,
+  `builtin_founder_is_not_the_wrong_key_from_13_4_1_and_13_5_0`,
+  `builtin_founder_genesis_balance_stake_and_state_binding` (own state loads; another founder's
+  state refused in both directions; blank or relabelled founder field with a foreign genesis
+  refused; legacy file without a founder field and with the right genesis loads).
+- Clippy: fixed a `redundant_slicing` lint in the new founder test.
+
 ## 13.5.0 — December 7, 2026 (from 13.4.1)
 
 **New network.** Chain ID `methalox-v11` → `methalox-v13`. 13.5 nodes reject v11.5 / 13.4

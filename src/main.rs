@@ -1,5 +1,5 @@
 // בָּרוּךְ שֵׁם יֵשׁוּעַ הַמָּשִׁיחַ
-// Methalox / XSX hybrid research node — v13.5.0: selectable per-account signing modes
+// Methalox / XSX hybrid research node — v13.5.1: selectable per-account signing modes
 // (ML-DSA-44 default / secp256k1 hardware card / dual), restored transaction field order with the
 // chain ID bound into the signing domain, and the new chain ID methalox-v13.
 // Replay-verified chain recovery and complete private-transfer client lifecycle.
@@ -67,7 +67,7 @@ use subtle::ConstantTimeEq;
 
 /// Software release label (reported by the `health` / `get_status` RPCs and the libp2p identify
 /// string). Not consensus-critical.
-pub const NODE_VERSION: &str = "13.5.0";
+pub const NODE_VERSION: &str = "13.5.1";
 /// Network / consensus identifier. Bound into the transaction signing bytes, the block hash and
 /// block-signature domains, the gossip topics and the state file. `methalox-v13` is a new network:
 /// v11.5 / v13.4 (`methalox-v11`) transactions, blocks, peers and state files are rejected.
@@ -83,7 +83,7 @@ const STATE_FORMAT_VERSION: u32 = 13;
 const TX_FEE_BPS: u64 = 10;
 const SUPPLY_CAP: u64 = 105_000_000_000;
 /// Built-in founder ML-DSA-44 public key hex (override with METHALOX_FOUNDER_ADDRESS).
-const FOUNDER_ADDRESS: &str = "cf78099b17aff30d53f4fdcc70d8451764626a0e8efb1b790133fd438e77be88a1d5e213c4bb0b30aa12233ea65713a3aba3e6aa97c26fc691855d9a4e7794ce33b9a30829f0a4614fee2d5e12ece35aa686c6bbb011f1962a9209556c8c8fa4be7c6447cf7040e73a1544fe79dfc1d646fc8317af1fa7299bb3e2cd316903dc86ea734afae1f321f9da197639acb85e5d9845e1c30b41be55d6478ebd53a78fe4a6b6341167aa08544beb3a463e57410ae6644aa2b6d4023ac173050cf00bbbd2ca38da4fb582097864fe8fae2357e5d6601b823c31ee94b4daf3e29b6294d1d05c91fa1b699994112ef05f3ad1c989ecab82321c3471e3634b8ebab0557315721524f18059007988f94ce9a77d866160d5aad46b47859123f4c541eb842f3dd1bf25da3c62e5c0c002823f4cf0689dc59968b7527e4e3e4585dcc6071421821229fbf9cc0df079112646bc4c52f3f7ef75ca24bb2a70097180f4bead42356f1cecc2f44ea9ef5bb6f60ad587d1a32fb7ee87991f5d2b95f0b904e4ac9fc773998d460ceec21acca58fe6e028c05df1559a200ee96d9b674cc4136cc5136da83a943a997b535e5f0ca6c3c37adb8b2841a6b7bae03be176bab02285e2f64db5b7b462664437f785ea831df23eb0b80906a6408c36fde38fc23f7bee1d1e237ae34d9ddcc3a842c0e844d0288951f9b00c2a2fa0647d8fbeba8a2d2fbbd1e711ff062c43be8a8e2591f921018e1acbe031d7d420394deb3572af72b2ee75858e5df4ef34456a342473df275e4747355a3e193d827c9784e0bbfc5599a127c12c6912a3f34fcc0a53dddd090960458ffd0e95a25c805ae96c032b5af51ebe5915422bdef67644db04724722408faf9bba928d0ed02f70439a97b4b14b5f2904e2850efe07245743cae433ae91a2fd253fa1ad7113df9785c84b81f572091f1c5c4f022da33386c31077162c81e86bf2a331d05a672f9f5fc1769556db15caadda0a50c6f2f8c9cfba1e59926252f8da133d89d1e57e983dc047b619f5c9bc7481d8d45f340aa2b491ea9ca05bd9bf3ee4d59bdcb1f381e0543a64d020a07dd289f8b1f89c73cbb87b717391cc7e032876dc714ba0be4ea1e8e34470b6e05f06cc2b0dccbe4791e17a7686a0877a0d39777f0ff384bffecf5bfb4c8576b2083ea1620d772935fe5be4bcc826ccc55ca24a80ae7625af40cf3c71d93ab69b4c15ba9ff6dd5ca9e0b7bfb21febbb324383d426d027451018de7774b8a80567dfb66ec1c1f710ce00174fbed022977f5833cd49c6be93dfd9af412c80f5acbcfd74a41c44a3b07a387b04bfac9be95e44d9ce662feac50ea6f217aa56433b5072f1d57bda3de95e60611727e82c4ee30c93e2ea8107255025c98080979c891aba1dda4db7ed35fdac03413c5c64d22f17c642cb4839eda1b255463d19981137dceadf9bcf7530a113698aeaa1ea41b78490bf205af8151032225f7a447eb408f1521d7d6809a7185bd863519e24e528786092e204dcacb89f5367842135c903d1e6d0ad39ba00d53317e1351cbbe877e559c8a772268f55368b6c09282325daba796604f274c3b3b39593ad9c7035ab2fb577557db4d56fd6a27fef264fe236b35977c6072c75206f4d4939117a16021999a26f1170d92afbeee29b2339f4926abeb66e25f180e8abc0612f5652b7b78b24198dc7c6d22f2ea8babf252915e3c093b8675c889f4007db9191b105b66d73c4277c72ada0c39a7cd6a46f4f82112f77d8daffb9488302568cb0133a663736c629600456be2920866e4c067c5ae1929f1e8f31c3b5123d90add1572589a67172ec3fe527c81913c78f16ea092278bf6338";
+const FOUNDER_ADDRESS: &str = "f37c28bf3e3f43434851a4ace54ea64de5c644a816f5652dcf51349dd53a838577d30948cb62fef10b60ec369577d366a802305879bb38a2b88d60c10f5b554585a4597f7b035c5c64edc39e340015b47fb7cef28ca701b631ce3b3c784f52c1003866a6f983bab61599c3b9df279934c868c38ae1f9873c1713aaba8423b78a8b94bcbdeab063d90479f6a4534e5e00a0aada3160375892c5cda393c1f4ed0d42d947f3d27be339302d62612accad699134bf7a51fc6fa0afab4f8b2d9fcd85e722254a7765b8cb103de7ec96b3988f4c14f55cc74164ee0e691031bbbcae28c5ab10f2d45c1916d9155787096bb2959e19060f4d37822bfa93c1798ea1ccf2d6cc279e8e3ed37f2497fd1d8129c56b83f9f09cc6175e5792e9a041ba71c92f6890c5db87526b6764e3c38c6de7b7cc2fb15086b2ab136bdfa92200a5f592f2915ac566d7d0ee25021144099b2da6f1113cc20873e0d102360a7e7db02cf64d8def709b1b1cc196b14da701d8e0a998c832bb9a64bb012938e25e82b826f8fe22cf7d49ccf4fdd3525d61c257e5616143776854e29adb36100449acc5750777ef0182773f8ccf71f3508193ae729a6575df77d62726388046e9a3be8cdaa65520a222ec74a6f0652caaec691092100cc8351f664bdd29b71e69c4d5ed95a2ca58a465254bd185533531504b664e09dd9bed2d36e7d3017f4678ee1ae46fd721a5d976c282396c78372fbfdbbc70b06a0c0915af5f0e4ee28b458e0c538679209c2d7bb0f3d9e38c90303ea3aea5ef20e73864aac806d92c92775718dfd24832d7bbaea26689403ed862c4c22c895aeba00b2432faf5c8073004103529c1a34c5b5edf66699ddaad0c806092076ad73662ed78fa26d9782f4aef992e0e987972347e582adc5449f82c2a1d05f00b7d6d9825b17017af948e266e2711eb2ce57d96c27fe35c802407b861be7b536b6e924e88a6f9c5c680c98ba9c7c4ea03a93772c516c7290ee5115ec08b1e57078f260df3c07734be79a27aaa16aa9c18e2f034335e5aabfb10de7a6459355abd6b21715a21bb02aa97c864e48da91d20bcbef4ed00b6bae17a3eb733c7d3d3f685fddb23541ff109b3af128865134a89711fbe1d4f5ad029ec6da19d1621465e47f79719d46738ae0850b1d7815e8d7075c9ee1db232f9bd817182d80294e87e83ed4c2b4762dc3cda24e58f89677cdf4ebeb00c5e405eec51217e5ec3ef994240b289fa7c8b7f492abe949fc2a570409dccd3930c21235e9a43a8f5dc2c7d0f564b5a01b22c1ea14ba25f256847b08348ced714402db993216b946121a5f211a26e84354f03d1773f99bd6e9efffb17cb32df8c1d4f7aec4300eae533e017861b27322bc6f5cacea2085204c7041ca337fb386eeab529197d2a30c5f481e4ccab76a18715daf30306efd4b8ef5b65a48cde6667d5c97d0bf116b97b668f21b8cb7161cdf52aff758114399125701a9a86e21dc77f917c34206200b50aee0fcdbeae34e260faa7ad0db9411f4deb136b0fccf7a582dac9abf72c17b551ed6985f90ba9aea121de28094d2efef9ca5c83cda4521e0d3ddeabae0c58b29091f68f23fdf0ea6955527d993dfeb7b4f120948481e1993ccc6f18390eca7e9049c4958e4b0bf910d637ebbc8a87ac31497fd67dba19519b294407955f28f20311108afca2c74216544b5a29647824be9a09a640c79da7d353c373e5f5d94a3666c598c4aa7601e69dc90a0898907290e625ae5261af77c29f606463814b14076677ac46162601a3c1149a5362336d1920642b2422f8e2e0168d98ca0f2aa9524d498c80912cb7ce97feabb313cc95589fe2d1b487";
 
 const BASE_TAIL_REWARD: u64 = 50;
 const CAP_TO_MINT_RATIO: u64 = 10_000_000;
@@ -2388,6 +2388,40 @@ fn rebuild_and_verify_saved_chain(snapshot_chain: MethaloxChain) -> Result<Metha
     Ok(replayed)
 }
 
+fn founder_prefix(key: &str) -> &str {
+    key.get(..key.len().min(16)).unwrap_or(key)
+}
+
+/// Decode and bind a saved state file to the configured founder.
+///
+/// A saved chain belongs to the founder it was written for: its genesis block (and therefore the
+/// gossip topics) is derived from that founder key. A file whose recorded founder differs from the
+/// configured `METHALOX_FOUNDER_ADDRESS` / built-in founder is refused, as is a file whose genesis
+/// block is not the genesis of the configured founder (a tampered or missing founder field cannot
+/// smuggle in another network's chain).
+fn restore_saved_state(state: PersistedChainState, node_address: String, configured_founder: &str) -> Result<MethaloxChain, String> {
+    if state.format_version != STATE_FORMAT_VERSION {
+        return Err(format!("Unsupported chain state format {} (want {STATE_FORMAT_VERSION})", state.format_version));
+    }
+    let saved_founder = &state.base.founder_pubkey;
+    if !saved_founder.is_empty() && saved_founder != configured_founder {
+        return Err(format!(
+            "saved founder key {}… does not match the configured founder {}… (different network); move the file aside or point METHALOX_STATE_FILE elsewhere",
+            founder_prefix(saved_founder), founder_prefix(configured_founder)
+        ));
+    }
+    let saved_genesis = state.base.blocks.first().map(|b| b.hash.clone());
+    let snapshot_chain = MethaloxChain::from_state(state.base, node_address.clone())?;
+    let configured_genesis = MethaloxChain::new_with_founder(node_address, configured_founder.to_string())
+        .blocks
+        .first()
+        .map(|b| b.hash.clone());
+    if saved_genesis.is_none() || saved_genesis != configured_genesis {
+        return Err("saved genesis block does not match the configured founder/genesis (different network)".into());
+    }
+    Ok(snapshot_chain)
+}
+
 fn load_chain(node_address: String) -> MethaloxChain {
     let path = state_file_path();
     let data = match fs::read(&path) {
@@ -2414,11 +2448,10 @@ fn load_chain(node_address: String) -> MethaloxChain {
             panic!("Existing chain state is unreadable ({error}); {quarantine}. Refusing to start a fresh genesis because that could hide loss of existing funds.");
         }
     };
-    if state.format_version != STATE_FORMAT_VERSION {
-        panic!("Unsupported chain state format {} (want {STATE_FORMAT_VERSION})", state.format_version);
-    }
-    let snapshot_chain = MethaloxChain::from_state(state.base, node_address)
-        .unwrap_or_else(|error| panic!("Refusing to start with invalid chain state: {error}"));
+    // 13.5.1: bind the file to the configured founder and genesis; a refused file is left untouched.
+    let saved_anchors = state.anchored_private_txs.clone();
+    let snapshot_chain = restore_saved_state(state, node_address, &founder_address())
+        .unwrap_or_else(|error| panic!("Refusing to start with chain state {}: {error}", path.display()));
     let mut chain = rebuild_and_verify_saved_chain(snapshot_chain)
         .unwrap_or_else(|error| panic!("Refusing to start with inconsistent chain state: {error}"));
     let mut derived_anchors = HashSet::new();
@@ -2432,7 +2465,7 @@ fn load_chain(node_address: String) -> MethaloxChain {
             }
         }
     }
-    if derived_anchors != state.anchored_private_txs {
+    if derived_anchors != saved_anchors {
         panic!("Private-anchor index does not match canonical block history; refusing startup");
     }
     chain.anchored_private_txs = derived_anchors;
@@ -6946,7 +6979,7 @@ mod tests {
     #[test]
     fn chain_id_and_version_labels() {
         assert_eq!(CHAIN_ID, "methalox-v13");
-        assert_eq!(NODE_VERSION, "13.5.0");
+        assert_eq!(NODE_VERSION, "13.5.1");
         assert_eq!(NODE_VERSION, env!("CARGO_PKG_VERSION"));
     }
 
@@ -6969,6 +7002,95 @@ mod tests {
         let mut old_format = chain.to_state();
         old_format.format_version = 12;
         assert!(MethaloxChain::from_state(old_format, founder).err().expect("old format accepted").contains("format_version"));
+    }
+
+    /// The owner's real founder key (generated offline on December 6, 2026; used by v9/v10).
+    const REAL_FOUNDER_V13_ADDRESS: &str = "a36b07140ea2f0c4ba51a38f7857cdc15f9babea4f54dd8a6610eea0756cf782";
+    /// Legacy short address sha256(pubkey) of that founder key.
+    const REAL_FOUNDER_LEGACY_ADDRESS: &str = "13a3df128e41477d3096419c217211dedff9b711e40308d5dca924e47e082a93";
+    /// Prefix of the wrong built-in founder key shipped in 13.4.1 / 13.5.0, stored in two halves so
+    /// the retired key does not appear as a contiguous string anywhere in the sources.
+    const WRONG_FOUNDER_PREFIX_HALVES: [&str; 2] = ["cf78", "099b17aff30d"];
+    /// Prefix of the v13.5 address derived from that wrong key, likewise stored in two halves.
+    const WRONG_FOUNDER_ADDRESS_PREFIX_HALVES: [&str; 2] = ["4418", "ae14ff7ea98f"];
+
+    fn wrong_founder_prefix() -> String {
+        WRONG_FOUNDER_PREFIX_HALVES.concat()
+    }
+
+    fn built_in_founder_key() -> mldsa44::PublicKey {
+        assert!(is_fixed_hex(FOUNDER_ADDRESS, MLDSA44_PUBLIC_KEY_BYTES), "built-in founder key must be 1312-byte hex");
+        mldsa44::PublicKey::from_bytes(&hex::decode(FOUNDER_ADDRESS).unwrap()).expect("built-in founder key is a valid ML-DSA-44 public key")
+    }
+
+    #[test]
+    fn builtin_founder_key_has_the_owners_v13_address() {
+        built_in_founder_key();
+        assert!(FOUNDER_ADDRESS.starts_with("f37c28bf3e3f4343"));
+        assert_eq!(validator_id_from_pubkey_hex(FOUNDER_ADDRESS), REAL_FOUNDER_V13_ADDRESS);
+        let tagged = [&[SigningScheme::MlDsa44.tag()][..], &hex::decode(FOUNDER_ADDRESS).unwrap()[..]].concat();
+        assert_eq!(hex::encode(Sha256::digest([ADDRESS_DOMAIN, &tagged[..]].concat())), REAL_FOUNDER_V13_ADDRESS);
+        assert_eq!(hex::encode(Sha256::digest(hex::decode(FOUNDER_ADDRESS).unwrap())), REAL_FOUNDER_LEGACY_ADDRESS);
+    }
+
+    #[test]
+    fn builtin_founder_is_not_the_wrong_key_from_13_4_1_and_13_5_0() {
+        assert!(!FOUNDER_ADDRESS.starts_with(&wrong_founder_prefix()));
+        assert!(!validator_id_from_pubkey_hex(FOUNDER_ADDRESS).starts_with(&WRONG_FOUNDER_ADDRESS_PREFIX_HALVES.concat()));
+        let mut other = FOUNDER_ADDRESS.to_string();
+        other.replace_range(..wrong_founder_prefix().len(), &wrong_founder_prefix());
+        assert_ne!(validator_id_from_pubkey_hex(&other), REAL_FOUNDER_V13_ADDRESS);
+    }
+
+    #[test]
+    fn builtin_founder_genesis_balance_stake_and_state_binding() {
+        let c = MethaloxChain::new_with_founder("follower".to_string(), FOUNDER_ADDRESS.to_string());
+        let founder_vid = REAL_FOUNDER_V13_ADDRESS.to_string();
+        assert_eq!(c.founder_account(), founder_vid);
+        assert_eq!(c.blocks[0].validator, founder_vid);
+        assert_eq!(c.balance_of(&founder_vid, "XSX").0, 21_000_000_000);
+        assert_eq!(c.staked.get(&founder_vid).copied(), Some(10_000_000));
+        assert!(c.validators.contains(&founder_vid));
+        assert_eq!(c.validator_keys.get(&founder_vid).map(String::as_str), Some(FOUNDER_ADDRESS));
+        // a state written for another founder (e.g. the wrong 13.5.0 key) is refused
+        let mut other = FOUNDER_ADDRESS.to_string();
+        other.replace_range(..wrong_founder_prefix().len(), &wrong_founder_prefix());
+        let state = c.to_state();
+        assert!(MethaloxChain::from_state(state.clone(), FOUNDER_ADDRESS.to_string()).is_ok());
+        // The saved founder is bound to the configured founder when the state file is restored.
+        // (`from_state`'s second argument is the node address, not the founder, so it cannot
+        // express this check; `restore_saved_state` is the path `load_chain` uses.)
+        assert_eq!(state.founder_pubkey, FOUNDER_ADDRESS);
+        let persisted = |base: MethaloxChainState| PersistedChainState {
+            format_version: STATE_FORMAT_VERSION,
+            anchored_private_txs: HashSet::new(),
+            base,
+        };
+        let restored = restore_saved_state(persisted(state.clone()), "follower".to_string(), FOUNDER_ADDRESS)
+            .unwrap_or_else(|e| panic!("own state refused: {e}"));
+        assert_eq!(restored.blocks[0].hash, c.blocks[0].hash);
+        // a state written for another founder (e.g. the wrong 13.5.0 key) is refused both ways
+        let other_state = MethaloxChain::new_with_founder("follower".to_string(), other.clone()).to_state();
+        assert_ne!(other_state.blocks[0].hash, state.blocks[0].hash);
+        let err = restore_saved_state(persisted(other_state.clone()), "follower".to_string(), FOUNDER_ADDRESS)
+            .err()
+            .expect("state of another founder accepted");
+        assert!(err.contains("does not match the configured founder"), "{err}");
+        assert!(restore_saved_state(persisted(state.clone()), "follower".to_string(), &other).is_err());
+        // a missing or rewritten founder field cannot hide a foreign genesis
+        let mut blank = other_state.clone();
+        blank.founder_pubkey = String::new();
+        assert!(restore_saved_state(persisted(blank), "follower".to_string(), FOUNDER_ADDRESS)
+            .err()
+            .expect("foreign genesis with blank founder accepted")
+            .contains("genesis"));
+        let mut relabelled = other_state;
+        relabelled.founder_pubkey = FOUNDER_ADDRESS.to_string();
+        assert!(restore_saved_state(persisted(relabelled), "follower".to_string(), FOUNDER_ADDRESS).is_err());
+        // legacy files without a founder field but with the configured genesis still load
+        let mut legacy = state;
+        legacy.founder_pubkey = String::new();
+        assert!(restore_saved_state(persisted(legacy), "follower".to_string(), FOUNDER_ADDRESS).is_ok());
     }
 
     #[test]

@@ -2081,7 +2081,7 @@ dependencies = [
 
 [[package]]
 name = "methalox"
-version = "13.5.0"
+version = "13.5.1"
 dependencies = [
  "bincode",
  "bulletproofs",

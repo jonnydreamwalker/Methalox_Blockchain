@@ -1,4 +1,32 @@
-# Methalox v13.5.0 — Test Report
+# Methalox v13.5.1 — Test Report
+
+**Date**: December 12, 2026 · **Host**: 8 vCPU Intel Xeon, Linux · **Toolchain**: rustc / cargo 1.100.1 ·
+All numbers below are measured, not estimated.
+
+## 0. Founder-key fix (13.5.1)
+
+| Check | Result |
+|---|---|
+| `cargo build --release` | 0 errors, **0 warnings** |
+| `cargo test` | 0 errors, **0 warnings**; **70 passed, 0 failed, 1 ignored** (benchmark), 67.2 s |
+| `cargo clippy --all-targets` | 2 warnings, both pre-existing `too_many_arguments` (8/7, 11/7) in private-domain escrow code; the new `redundant_slicing` lint was fixed |
+| Founder regressions | `builtin_founder_key_has_the_owners_v13_address` ok · `builtin_founder_is_not_the_wrong_key_from_13_4_1_and_13_5_0` ok · `builtin_founder_genesis_balance_stake_and_state_binding` ok |
+| Built-in founder → v13.5 address | `a36b07140ea2f0c4ba51a38f7857cdc15f9babea4f54dd8a6610eea0756cf782` (also recomputed independently with Python hashlib from `/workspace/founder_public/pubkey.hex`) |
+| Default genesis hash | `1caf0800a4644a471f739aaddbbd7c3c298b2d60c6d58b6a1380af9480930ba5` (fingerprint `1caf0800`), genesis validator = the address above; `health` reports version `13.5.1`, chain `methalox-v13` |
+| Live state binding | A state written by a 13.5.1 producer configured with a throwaway founder key, then opened by a 13.5.1 node on the built-in founder: node aborted (exit 134) with "saved founder key 99d411cf742de7d7… does not match the configured founder f37c28bf3e3f4343… (different network)"; file hash unchanged. Reopened with the same throwaway founder: "chain state loaded and replay-verified" |
+| Retired key strings | the retired founder key prefix and its derived address prefix occur 0 times in this folder (the regression test stores those prefixes in two halves) |
+| Multinode | 32 checks passed, 0 failed (below) |
+| Release binary | sha256 `cd9174c76652f17b0e13ad1a32361364da9d4b45ddcc654ff15a2d96f20add5b` |
+
+Multinode 13.5.1 run: phase 1 heights A=B=C=76, spread 0; all three signing modes confirmed and
+replicated; throughput 6,920 accepted in 31 s (223.2 tx/s), 1,984 confirmed in the 30 s window
+(64.0 tx/s), average tx 3,949 bytes, full 64-tx block 255,428 bytes; follower restart caught up in
+4 s; invalid inputs rejected; private-domain anchor seen on A, B and C within 1 s (block 255);
+two producers: blocks 258–288, 31/31 identical, founder 8 / validator2 23, spread 0.
+
+The sections below are the 13.5.0 report, kept for reference.
+
+### 13.5.0 report
 
 **Date**: December 7, 2026 (runs finished 4:46 PM CST) · **Host**: 8 vCPU Intel Xeon, Linux ·
 **Toolchain**: rustc / cargo 1.100.1 · All numbers below are measured, not estimated.

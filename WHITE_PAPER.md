@@ -1,9 +1,9 @@
 # MethaloxChain Technical White Paper
 
-## Version 13.5.0 (Hybrid public chain + private settlement domains + selectable signing modes)
+## Version 13.5.1 (Hybrid public chain + private settlement domains + selectable signing modes)
 **Date**: December 7, 2026
 **Author**: Jonny DreamWalker
-**Node release**: `13.5.0` · **Chain ID**: `methalox-v13`
+**Node release**: `13.5.1` · **Chain ID**: `methalox-v13`
 
 ## Abstract
 
@@ -13,7 +13,7 @@ whose settlements are anchored on the public chain as amount-free transactions �
 **selectable signing modes per account**: ML-DSA-44 (NIST FIPS 204, the default), a secp256k1
 hardware-card mode, and a dual mode in which both signatures are required. Validators and blocks
 remain ML-DSA-44 only. 13.5 is a new network (`methalox-v13`): transactions, blocks, state files
-and gossip topics from earlier networks are rejected. This document describes what the 13.5.0
+and gossip topics from earlier networks are rejected. This document describes what the 13.5.1
 code implements. It is research software, not audited, and carries no real value.
 
 ## 1. System architecture
@@ -163,11 +163,12 @@ only canonical private-transfer payloads and refuses public transaction or block
 
 ## 6. Networking and RPC
 
-- Peers must share `METHALOX_FOUNDER_ADDRESS` (the founder's ML-DSA-44 public key).
+- Peers must share `METHALOX_FOUNDER_ADDRESS` (the founder's ML-DSA-44 public key). The built-in founder is the owner's ML-DSA-44 public key (starts `f37c28bf3e3f4343`), whose v13.5 account address is `a36b07140ea2f0c4ba51a38f7857cdc15f9babea4f54dd8a6610eea0756cf782`. 13.5.1 replaces the wrong built-in key that 13.4.1 and 13.5.0 shipped.
+- **Founder binding of saved state (13.5.1)**: on startup a state file whose recorded founder key, or whose genesis block, does not match the configured founder is refused and left untouched, so a chain written for another founder cannot be continued under this one.
 - Public RPC: `health`, `get_status`, `get_height`, `get_balance`, `get_asset_balance`, `get_block`,
   `get_block_size`, `get_private_anchor_status`, `submit_tx`. Private: `private_domain_*`.
 
-## 7. Status and test evidence (13.5.0, December 7, 2026)
+## 7. Status and test evidence (13.5.1, December 12, 2026)
 
 `cargo build --release` and `cargo test`: 0 errors, 0 warnings; 67 unit tests pass (plus one
 ignored benchmark). The local 3-node run covers all three signing modes, the hardware-card
@@ -187,4 +188,4 @@ not a security, investment product, or financial instrument. No returns, dividen
 benefits are promised. Users are solely responsible for legal compliance. The full disclaimer is
 in LEGAL_DISCLAIMER.md in the repository.
 
-**Last updated**: December 7, 2026
+**Last updated**: December 12, 2026
