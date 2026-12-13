@@ -3,6 +3,10 @@ NOTICE: third-party software used by MethaloxChain
 Copyright (c) 2026 Jonathan B. Roberts. All rights reserved.
 MethaloxChain is licensed under the Business Source License 1.1 (see LICENSE).
 
+Chains started from this code carry a provenance fingerprint (see
+docs/ARCHITECTURE_AND_SECURITY_SPEC.md, section 19) so that origin can be checked. The marking is
+evidence of origin only.
+
 MethaloxChain uses third-party Rust crates. Each of those crates keeps its own license; this file does not change
 them. The crates below are under licenses that ask for their copyright notice and license text to be kept when the
 software is redistributed, including in binary form. Their license texts are included with each crate's source

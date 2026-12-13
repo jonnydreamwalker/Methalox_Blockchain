@@ -59,6 +59,7 @@ exceptions = [
     { allow = ["BUSL-1.1"], crate = "methalox-mempool" },
     { allow = ["BUSL-1.1"], crate = "methalox-net" },
     { allow = ["BUSL-1.1"], crate = "methalox-private" },
+    { allow = ["BUSL-1.1"], crate = "methalox-provenance" },
     { allow = ["BUSL-1.1"], crate = "methalox-rpc" },
     { allow = ["BUSL-1.1"], crate = "methalox-spiritgraph" },
     { allow = ["BUSL-1.1"], crate = "methalox-store" },

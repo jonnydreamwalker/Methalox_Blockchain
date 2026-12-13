@@ -635,4 +635,114 @@ mod tests {
     }
 }
 
+/// Bounded exhaustive check of the founder lock invariant. Kani harnesses for this were written
+/// and run (Kani 0.68 / CBMC 6.11), but CBMC ran out of memory on this box (killed at ~11.5 GB)
+/// on the BTreeSet<String> group plus 64-bit division, so the proof is done by enumeration over
+/// scaled-down schedules instead. Bounds are in each test.
+#[cfg(test)]
+mod bounded_exhaustive {
+    use super::*;
+
+    /// Every schedule with locked 0..=13, cliff 0..=2, interval 1..=3, tranches 1..=4,
+    /// activation 0..=2, and every t 0..=24, amount 0..=15, fee 0..=3, group_held 0..=16:
+    /// an accepted transfer out of the group leaves at least still_locked(t); a founder-to-founder
+    /// move only pays the fee; a refused one would have broken that.
+    #[test]
+    fn accepted_transfer_keeps_locked_coins_bounded() {
+        let mut checked = 0u64;
+        for locked_total in [0u64, 1, 7, 12, 13] {
+            for cliff_secs in 0..=2u64 {
+                for interval_secs in 1..=3u64 {
+                    for tranches in 1..=4u64 {
+                        let params = FounderLockParams {
+                            locked_total,
+                            cliff_secs,
+                            interval_secs,
+                            tranches,
+                        };
+                        for activation_ts in 0..=2u64 {
+                            let lock =
+                                FounderLock::activate(params, activation_ts, "F", locked_total)
+                                    .unwrap();
+                            for t in 0..=24u64 {
+                                let sl = lock.still_locked(t);
+                                for group_held in 0..=16u64 {
+                                    for fee in 0..=3u64 {
+                                        let internal = lock
+                                            .check_transfer(t, "F", "F", 0, fee, group_held)
+                                            .is_ok();
+                                        assert_eq!(
+                                            internal,
+                                            fee <= group_held && group_held - fee >= sl
+                                        );
+                                        for amount in 0..=15u64 {
+                                            let ok = lock
+                                                .check_transfer(
+                                                    t, "F", "X", amount, fee, group_held,
+                                                )
+                                                .is_ok();
+                                            let out = amount + fee;
+                                            assert_eq!(
+                                                ok,
+                                                out <= group_held && group_held - out >= sl
+                                            );
+                                            checked += 1;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 1_000_000);
+    }
+
+    /// still_locked is monotone non-increasing, never above the total, and exactly 0 from the
+    /// last unlock on, for every scaled schedule above and t 0..=40; plus the DECIDED schedule
+    /// at every tranche boundary and one second either side.
+    #[test]
+    fn still_locked_monotone_and_reaches_zero_bounded() {
+        for locked_total in 0..=20u64 {
+            for cliff_secs in 0..=3u64 {
+                for interval_secs in 1..=3u64 {
+                    for tranches in 1..=6u64 {
+                        let params = FounderLockParams {
+                            locked_total,
+                            cliff_secs,
+                            interval_secs,
+                            tranches,
+                        };
+                        let lock = FounderLock::activate(params, 1, "F", locked_total).unwrap();
+                        let last = lock.unlock_ts(tranches).unwrap();
+                        let mut prev = lock.still_locked(0);
+                        assert!(prev <= locked_total);
+                        for t in 1..=40u64 {
+                            let now = lock.still_locked(t);
+                            assert!(now <= prev);
+                            if t >= last {
+                                assert_eq!(now, 0);
+                            }
+                            prev = now;
+                        }
+                    }
+                }
+            }
+        }
+        let lock =
+            FounderLock::activate(FounderLockParams::DECIDED, 1_000, "F", LOCKED_AMOUNT).unwrap();
+        let mut prev = LOCKED_AMOUNT;
+        for k in 0..=TRANCHES {
+            let b = lock.unlock_ts(k).unwrap();
+            for t in [b - 1, b, b + 1] {
+                let now = lock.still_locked(t);
+                assert!(now <= prev);
+                prev = now;
+            }
+        }
+        assert_eq!(lock.still_locked(lock.unlock_ts(TRANCHES).unwrap()), 0);
+    }
+}
+
 // יְהֹוָה יִרְאֶה

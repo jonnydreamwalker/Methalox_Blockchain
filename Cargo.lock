@@ -2480,8 +2480,12 @@ dependencies = [
 name = "methalox-ledger"
 version = "13.5.1"
 dependencies = [
+ "ed25519-dalek",
  "methalox-crypto",
  "methalox-types",
+ "secp256k1",
+ "sha2 0.10.9",
+ "slh-dsa",
 ]
 
 [[package]]
@@ -2529,6 +2533,17 @@ dependencies = [
  "sha2 0.10.9",
  "subtle",
  "tokio",
+]
+
+[[package]]
+name = "methalox-provenance"
+version = "13.5.1"
+dependencies = [
+ "bincode",
+ "hex",
+ "methalox-consensus",
+ "methalox-types",
+ "sha2 0.10.9",
 ]
 
 [[package]]

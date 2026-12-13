@@ -5,6 +5,9 @@
 //! Moved verbatim from the v13.5.1 node (items made pub). Property tests for supply
 //! conservation and nonces live in methalox-node (ledger_props).
 
+/// Quantum canary escrow and safety mode (spec 18.1): module only, not wired into the chain.
+pub mod canary;
+
 /// Founder genesis-share lock (spec 14.2): rule, schedule, view and new-chain genesis config.
 pub mod founder_lock;
 

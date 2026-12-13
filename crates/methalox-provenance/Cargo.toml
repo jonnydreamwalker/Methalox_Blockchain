@@ -1,0 +1,18 @@
+[package]
+name = "methalox-provenance"
+version = "13.5.1"
+edition = "2021"
+description = "Provenance and copyright marking for a NEW chain: a notice, a domain-separated fingerprint, and genesis and block hashes that commit to it (evidence only)"
+license = "BUSL-1.1"
+publish = false
+rust-version = "1.87"
+
+[dependencies]
+methalox-types = { path = "../methalox-types" }
+bincode = "1.3"
+sha2 = "0.10"
+hex = "0.4"
+
+[dev-dependencies]
+# TEST ONLY: the live v13 block hash, to show a v13 block does not carry the marking.
+methalox-consensus = { path = "../methalox-consensus" }

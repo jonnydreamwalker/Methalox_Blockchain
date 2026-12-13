@@ -10,3 +10,11 @@ rust-version = "1.87"
 [dependencies]
 methalox-types = { path = "../methalox-types" }
 methalox-crypto = { path = "../methalox-crypto" }
+
+[dev-dependencies]
+# TEST ONLY: throwaway keys for canary claims and SLH-DSA exit signatures.
+slh-dsa = { version = "=0.2.0", default-features = false, features = ["alloc"] }
+secp256k1 = { version = "0.29", features = ["global-context"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
+sha2 = "0.10"
+

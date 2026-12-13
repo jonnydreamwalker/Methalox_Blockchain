@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 exclude = ["fuzz"]
-members = ["crates/methalox-types", "crates/methalox-env", "crates/methalox-crypto", "crates/methalox-ledger",
+members = ["crates/methalox-types", "crates/methalox-provenance", "crates/methalox-env", "crates/methalox-crypto", "crates/methalox-ledger",
     "crates/methalox-mempool",
     "crates/methalox-store",
     "crates/methalox-consensus",

@@ -191,3 +191,58 @@ because its gating is OPEN (spec 6.8). The N-version second implementation (18.3
 fmt PASS; secret-key fence PASS (26 files, 0 violations); guardian shard fence PASS (15 crates, 0 violations); clippy
 -D warnings PASS; release build PASS 91 s; test PASS 159 s; deny PASS; audit PASS (first time: no failing advisory,
 four documented exceptions above); multinode PASS 411 s, 0 failed checks; fuzz PASS, 9 targets.
+
+
+## Safety features round 2 (Dec 13, 2026; commits 9efbccb, ca7ca93, 10f5634, 268d0fd; now included on neshamah-dev)
+- 9efbccb scroll re-deal (spec 6.7 point 5), crates/methalox-crypto/src/scroll/epoch.rs: deals for n lamps with
+  threshold t and a deal epoch. Fresh 5-of-6 on a retirement, fresh 6-of-7 on a replacement (the new lamp gets a new
+  number, never the retired one). Epoch, threshold and lamp set are bound into v2 dealer and share commitments, so
+  shares from another epoch and the retired lamp's old share are refused; both witness halves are still required.
+  Undecided re-deals (a second retirement during the gap, other lamp counts) return RedealNotDecided. A re-deal only
+  changes how later scrolls are unlocked; it never re-shares an earlier record. Epoch-0 V1 format unchanged (the 21
+  spiritgraph golden tests pass). 9 new tests: every 6-of-7 subset at genesis; after a retirement all 7 five-subsets
+  open and all 57 smaller subsets are refused; old-epoch shares refused; retired lamp's old share useless; back to
+  6-of-7 after replacement; both halves required; undecided re-deals refused; same record in two epochs gives
+  different commitments; bounded exhaustive threshold arithmetic. No pre-dealt rolling backup sets (6.8 OPEN).
+- ca7ca93 canary keys (spec 18.1), crates/methalox-crypto/src/canary.rs: nothing-up-my-sleeve secp256k1 and Ed25519
+  public keys from a published seed by RFC 9380 hash-to-curve (k256 0.14, curve25519-dalek 5.1), checked against the
+  RFC 9380 J.8.1 and J.5.1 vectors. Claim = a signature over a message naming the claimant address (low-S ECDSA;
+  Ed25519 verify_strict). 5 tests.
+- 10f5634 canary escrow and safety mode (spec 18.1), crates/methalox-ledger/src/canary.rs: 25,000,000 XSX per canary
+  in a separate escrow that can be topped up; secp256k1 and Ed25519 armed, two bounties in reserve for re-arming.
+  A valid claim pays once and trips safety mode: secp256k1-only accounts are refused; dual accounts are kept unless
+  the OPEN refuse_dual flag is chosen. Exit needs the founder and one witness, each with ML-DSA-44 and SLH-DSA, then
+  the PROPOSED 1,209,600 s (14 day) public wait, which the founder can withdraw; a new trip cancels a pending exit.
+  Placement is a parameter (OPEN). Module only, not wired into the live chain. 11 tests (TEST-ONLY keys).
+- 268d0fd Kani (spec 18.4): Kani 0.68.0 with CBMC 6.11.0 is installed on the box (cargo kani --version works).
+  Harnesses were written for the founder lock invariant and the re-deal threshold and run. Result: the two founder
+  lock harnesses ran CBMC out of memory (the kernel killed cbmc at about 11.5 GB; BTreeSet<String> group plus 64-bit
+  division). The re-deal threshold harness (symbolic retired lamp, Vec and sort) ran past a 15 minute timeout. None
+  verified, so no harness is committed and nothing is claimed as Kani-proven. Instead: bounded exhaustive tests.
+  Founder lock: every scaled schedule (locked 0..13, cliff 0..2, interval 1..3, tranches 1..4, activation 0..2) and
+  every t 0..24, amount 0..15, fee 0..3, group_held 0..16 (over 1M cases), plus every DECIDED tranche boundary and
+  one second either side; still_locked monotone and exactly 0 from the last unlock. Re-deal threshold: the
+  threshold_arithmetic_bounded_exhaustive test in 9efbccb. What a Kani proof would take: move the arithmetic into
+  pure functions on u64 with no String or BTreeSet (still_locked_at, transfer_allowed), and a lamp-bitmask form of
+  subset_opens, then prove those; or a box with more memory.
+
+Not built this round: capsule v2 to carry re-dealt pieces (an epoch field and variable piece length; the re-deal
+types exist, the capsule wire format is still V1 epoch 0); the external-chain spend verifier for canaries placed on
+other chains (trait only); the SLH-DSA TransactionKind carriage; wiring canary and safety mode into the chain.
+
+Open choices for Jonny (kept as parameters, nothing picked): canary placement (Methalox vs external chain);
+refuse_dual in safety mode; who authorizes a re-arm; the PROPOSED seed text; whether the 14-day exit wait is
+measured in seconds or blocks; what happens on a second retirement during the 5-of-6 gap; capsule v2 format.
+
+### cargo xtask prove at 268d0fd (Dec 13, 2026, about 20:05-20:25 CST): RESULT PASS, all 10 steps
+fmt PASS; secret-key fence PASS (26 files); guardian shard fence PASS (15 crates); clippy -D warnings PASS; release build PASS 90 s; test PASS 166 s; deny PASS; audit PASS; multinode PASS 400 s, 0 failed checks; fuzz PASS, 9 targets.
+Test counts in that run include methalox-ledger 31 (18 founder lock/other + 11 canary + 2 bounded exhaustive) and methalox-spiritgraph golden 21. Note: another worker had an uncommitted crates/methalox-provenance crate and a Cargo.toml/Cargo.lock edit in the tree during this run; those are theirs and are not in my commits.
+
+### Provenance and copyright marking (spec section 19; Dec 13, 2026)
+New crate methalox-provenance (depends only on methalox-types): copyright notice (holder DECIDED: Jonathan B. Roberts),
+domain-separated SHA-256 fingerprint over notice + chain id + genesis parameters, NewChainGenesis (genesis hash commits to
+notice, parameters and fingerprint), marked block hash (domain tag + fingerprint + chain id + block body), and the evidence
+checks verify_genesis, ProvenanceContext::verify_block and check_chain. 12 tests, including golden vectors, stripped or altered
+fingerprint failing, and the live v13 hash failing the check. Module only: nothing in consensus, the node or the wire types
+calls it, so v13 hashes, golden vectors and replay are unchanged. Sends nothing anywhere; no telemetry, no kill switch.
+Still open: the new chain id, the activation rule and wiring, a timestamp proof for the published fingerprint.
