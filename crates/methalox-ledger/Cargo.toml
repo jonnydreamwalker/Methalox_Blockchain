@@ -1,0 +1,12 @@
+[package]
+name = "methalox-ledger"
+version = "13.5.1"
+edition = "2021"
+description = "Methalox ledger state: balances, nonces, supply, staking, fees and rewards"
+license = "Proprietary"
+publish = false
+rust-version = "1.87"
+
+[dependencies]
+methalox-types = { path = "../methalox-types" }
+methalox-crypto = { path = "../methalox-crypto" }

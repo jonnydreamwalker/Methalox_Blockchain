@@ -1,0 +1,9 @@
+[package]
+name = "methalox-env"
+version = "13.5.1"
+edition = "2021"
+publish = false
+description = "MethaloxChain clock and randomness injection (production: system clock and OS randomness)"
+
+[dependencies]
+rand = "0.8"

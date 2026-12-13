@@ -1,0 +1,11 @@
+[package]
+name = "methalox-store"
+version = "13.5.1"
+edition = "2021"
+publish = false
+description = "MethaloxChain block store and chain state file format (moved from the v13.5.1 node, bytes unchanged)"
+
+[dependencies]
+methalox-types = { path = "../methalox-types" }
+serde = { version = "1", features = ["derive"] }
+bincode = "1.3"

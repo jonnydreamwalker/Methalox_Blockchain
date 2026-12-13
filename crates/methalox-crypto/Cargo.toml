@@ -1,0 +1,36 @@
+[package]
+name = "methalox-crypto"
+version = "13.5.1"
+edition = "2021"
+description = "Methalox cryptography: account keys, addresses, signing bytes, verification (ML-DSA-44 primary)"
+license = "Proprietary"
+publish = false
+rust-version = "1.87"
+
+[dependencies]
+methalox-env = { path = "../methalox-env" }
+methalox-types = { path = "../methalox-types" }
+hex = "0.4"
+bincode = "1.3"
+sha2 = "0.10"
+rand = "0.8"
+secp256k1 = { version = "0.29", features = ["global-context"] }
+# ML-DSA-44 keys, signing and verification (pure Rust, FIPS 204). Replaces pqcrypto-mldsa.
+ml-dsa = { version = "=0.1.3", features = ["zeroize"] }
+rand_core_010 = { package = "rand_core", version = "0.10" }
+# SLH-DSA-SHA2-192s verification for major actions (spec 18.2). Pure Rust, FIPS 205.
+slh-dsa = { version = "=0.2.0", default-features = false, features = ["alloc"] }
+# Quantum canary keys (spec 18.1): RFC 9380 hash-to-curve and claim verification.
+k256 = { version = "0.14", default-features = false, features = ["arithmetic", "group-digest"] }
+curve25519-dalek = { version = "5.1", default-features = false, features = ["alloc", "digest", "zeroize"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
+sha2_011 = { package = "sha2", version = "0.11" }
+ml-kem = { version = "=0.3.4", features = ["getrandom", "zeroize", "hazmat"] }
+hkdf = "0.12"
+chacha20poly1305 = "0.10"
+zeroize = "1"
+
+[features]
+# The scroll lock (ML-KEM-1024 capsules, lamp pieces, witness halves). Off by default; only
+# methalox-spiritgraph enables it. The prove guardian fence checks no guardian crate reaches it.
+scroll = []

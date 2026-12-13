@@ -1,0 +1,14 @@
+[package]
+name = "methalox-spiritgraph"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "Proprietary"
+description = "Spiritgraph: SPEC-002 sound and shape (integer only), sound and image carriers with Reed-Solomon, and the two-lock scroll files"
+
+[dependencies]
+methalox-crypto = { path = "../methalox-crypto", features = ["scroll"] }
+methalox-env = { path = "../methalox-env" }
+sha2 = "0.10"
+hex = "0.4"
+rand = "0.8"

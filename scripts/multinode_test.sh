@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Methalox v13.5.1 — local multi-node test harness (loopback only, throwaway keys).
+# Methalox v13.5.0 — local multi-node test harness (loopback only, throwaway keys).
 #
 # Phases:
 #   1. 3-node mesh (A producer, B+C followers) for PHASE1_SECS with ML-DSA-44 loadgen;
@@ -28,8 +28,9 @@ PHASE1_SECS="${PHASE1_SECS:-75}"
 PHASE4_SECS="${PHASE4_SECS:-120}"
 WORK="$(mktemp -d /tmp/methalox-v1350-test.XXXXXX)"
 declare -A PID P2P RPC
-P2P=([A]=5011 [B]=5012 [C]=5013)
-RPC=([A]=9951 [B]=9952 [C]=9953)
+PB="${MULTINODE_P2P_BASE:-5011}"; RB="${MULTINODE_RPC_BASE:-9951}"   # overridable so parallel runs do not collide
+P2P=([A]=$PB [B]=$((PB+1)) [C]=$((PB+2)))
+RPC=([A]=$RB [B]=$((RB+1)) [C]=$((RB+2)))
 FAILS=0
 PRIV_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"          # throwaway
 PRIV_MASTER="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"         # throwaway
@@ -45,7 +46,7 @@ trap cleanup EXIT INT TERM
 
 [ -x "$BIN" ] || { echo "binary not found: $BIN"; exit 2; }
 pkill -f "^$BIN\$" 2>/dev/null; sleep 1
-for p in 5011 5012 5013 9951 9952 9953; do
+for p in "${P2P[@]}" "${RPC[@]}"; do
   if ss -ltn "( sport = :$p )" | grep -q ":$p"; then echo "port $p busy — aborting"; exit 2; fi
 done
 
@@ -98,6 +99,15 @@ K1=$MLDSA_founder; K2=$MLDSA_validator2
 echo "throwaway accounts (in $WORK, deleted on exit):"
 for a in founder validator2 secp dual card; do v="ADDR_$a"; echo "  $a=${!v:0:16}…"; done
 
+node_rpc_version() { # node_rpc_version <node>: health version, up to 5 tries 0.5 s apart ("?" if none)
+  local v=""
+  for _ in 1 2 3 4 5; do
+    v=$(rpc "$1" health '[]' 2>/dev/null | jq -r '.result.version // empty' 2>/dev/null)
+    [ -n "$v" ] && break
+    sleep 0.5
+  done
+  echo "${v:-?}"
+}
 start_node() { # start_node <name> [producer_account_dir producer_mldsa_pubkey]
   local n=$1 dir=${2:-} addr=${3:-follower-$1}
   local env=(RUST_LOG=info METHALOX_PORT=${P2P[$n]} METHALOX_RPC_PORT=${RPC[$n]}
@@ -107,9 +117,18 @@ start_node() { # start_node <name> [producer_account_dir producer_mldsa_pubkey]
     METHALOX_PRIVATE_DATA_DIR="$WORK/$n.private")
   [ -n "$dir" ] && env+=(METHALOX_ENABLE_EXPERIMENTAL_POS=1 METHALOX_VALIDATOR_SECRET_FILE="$dir/mldsa44.sk")
   [ "$n" != A ] && [ -n "${BOOT:-}" ] && env+=(METHALOX_BOOTNODE="$BOOT")
-  (cd "$WORK" && exec env "${env[@]}" "$BIN" >>"$WORK/$n.log" 2>&1) &
+  # Optional per-node binary (METHALOX_BIN_A/B/C) for mixed-version runs; default $BIN.
+  local bin_var="METHALOX_BIN_$n"; local nbin="${!bin_var:-$BIN}"
+  (cd "$WORK" && exec env "${env[@]}" "$nbin" >>"$WORK/$n.log" 2>&1) &
   PID[$n]=$!
-  for _ in $(seq 1 30); do [ "$(height $n)" != ERR ] && return 0; sleep 0.5; done
+  for _ in $(seq 1 30); do
+    if [ "$(height $n)" != ERR ]; then
+      # Evidence for mixed-version runs: which binary each node runs and the version it reports.
+      echo "== node $n: binary $nbin sha256=$(sha256sum "$nbin" | cut -c1-16) rpc_version=$(node_rpc_version $n) startup=[$(grep -o 'Methalox v[0-9][0-9.]*' "$WORK/$n.log" | tail -1)] pid=${PID[$n]}"
+      return 0
+    fi
+    sleep 0.5
+  done
   echo "node $n RPC did not come up"; return 1
 }
 stop_node() { kill "${PID[$1]}" 2>/dev/null; wait "${PID[$1]}" 2>/dev/null; unset "PID[$1]"; }
@@ -327,5 +346,13 @@ check phase4_both_produce "$([ "$V1" -gt 0 ] && [ "$V2" -gt 0 ] && echo 0 || ech
 check phase4_no_permanent_fork "$([ "$DIS" = 0 ] && [ "$AGREE" -gt 0 ] && echo 0 || echo 1)" "$AGREE heights identical on A,B,C, $DIS differ"
 check phase4_lockstep "$([ "$MAXSPREAD" -le 3 ] && echo 0 || echo 1)" "max spread $MAXSPREAD across $SAMPLES samples"
 
+# Optional: record node A's canonical chain (public blocks + founder PUBLIC key only) for replay tests.
+if [ -n "${MULTINODE_RECORD_OUT:-}" ]; then
+  HREC=$(height A)
+  { printf '{"founder_pubkey":"%s","height":%s,"blocks":[' "$K1" "$HREC"
+    for i in $(seq 0 "$HREC"); do [ "$i" -gt 0 ] && printf ','; rpc A get_block "[$i]" | jq -c .result; done
+    printf ']}\n'; } > "$MULTINODE_RECORD_OUT"
+  echo "recorded chain 0..$HREC from A to $MULTINODE_RECORD_OUT"
+fi
 echo "== SUMMARY: $FAILS failed checks =="
 exit $FAILS

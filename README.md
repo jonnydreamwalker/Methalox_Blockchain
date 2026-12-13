@@ -1,117 +1,61 @@
-# Methalox / XSX — v13.5.1
+# Neshamah Chain: work in progress (branch `neshamah-dev`)
 
-Experimental hybrid Layer-1 **research** node in Rust: a public XSX chain with selectable
-per-account signing modes (ML-DSA-44 by default) and ML-DSA-44 signed blocks, plus private
-settlement domains (ML-KEM-768 envelopes, Bulletproofs balance proofs, cross-domain escrow)
-anchored on the public chain. Research software only — no real value, not audited
-(see `LEGAL_DISCLAIMER.md` in the repository).
+**This is not the live Methalox node.** The running chain is Methalox v13.5.1 on the `main` branch (tag `v13.5.1`).
+This branch holds ongoing work toward Neshamah Chain, the whole system of Methalox plus seven lamp chains
+(BTC, ETH, XRP, NEAR, Hedera, Algorand, IOTA). Methalox stays the core chain and XSX stays the coin; the live chain ID
+`methalox-v13` is unchanged.
 
-| | |
+**Nothing here is activated.** None of this code runs on the live chain, and no new rule on this branch is switched on.
+Several pieces are tested building blocks that are not yet wired into consensus, the state file or RPC (for example the
+founder coin lock, the lamp retirement and DOWN rules, and the SLH-DSA second-signature check). Work happens on this
+branch and is merged to `main` only after review.
+
+## Read these first
+
+| File | What it is |
 |---|---|
-| Software version | `13.5.1` (`NODE_VERSION`, Cargo `version`) |
-| Chain ID | `methalox-v13` (**new network** — v11.5 / v13.4 nodes and state files are rejected) |
-| Binary | `methalox` (built from `src/main.rs`) |
-| Account signing modes | `0x01` ML-DSA-44 (default) · `0x02` secp256k1 hardware card (**not quantum-safe**) · `0x03` dual (both required) |
-| Validator / block signatures | ML-DSA-44 only |
-| Toolchain | Rust ≥ 1.87 (`rust-version`); built and tested with rustc 1.100.1 |
+| [`docs/WHITE_PAPER_DRAFT.md`](docs/WHITE_PAPER_DRAFT.md) | White paper draft. Marks what is LIVE (v13.5.1), what is IN DEVELOPMENT, and what is only DESIGNED. A draft, not published. |
+| [`docs/ARCHITECTURE_AND_SECURITY_SPEC.md`](docs/ARCHITECTURE_AND_SECURITY_SPEC.md) | Architecture and security specification, with decisions labelled DECIDED, PROPOSED or OPEN. |
+| [`docs/PHASED_PLAN.md`](docs/PHASED_PLAN.md) | Phased plan with a pass/fail gate for each phase. |
+| [`WORKSPACE_STATUS.md`](WORKSPACE_STATUS.md) | What is built, what is not, the last test results and the security-advisory table. |
+| [`docs/MIXED_VERSION_TEST_PLAN.md`](docs/MIXED_VERSION_TEST_PLAN.md), [`docs/MLDSA_KEY_MIGRATION_PLAN.md`](docs/MLDSA_KEY_MIGRATION_PLAN.md) | Supporting test and key-migration plans. |
 
-## Signing modes at a glance
+## What is in the code
 
-| Mode | `keygen` name | Quantum-safe? | Use |
-|---|---|---|---|
-| ML-DSA-44 | `mldsa44` | Yes (FIPS 204) | Default. Required for validators and staking. |
-| secp256k1 | `secp256k1` | **No.** A large quantum computer can forge these signatures and spend the funds. | Hardware card only, for users who accept that risk. |
-| Dual | `dual` | Yes, as long as ML-DSA-44 holds — **both** signatures are required, so forging one is not enough | Hardware card plus a post-quantum key. |
+The v13.5.1 single-file node was split into a Rust workspace of crates (`crates/`), with the live node's behaviour kept
+byte-identical and checked against recorded vectors from v13.5.1 and a recorded 3-node chain replay. On top of that:
 
-Details (tag bytes, lengths, address, signing bytes) are in `WHITE_PAPER.md` §2.
+- ML-DSA-44 signing on the RustCrypto `ml-dsa` library (the old `pqcrypto` library is removed).
+- An experimental scroll module (threshold secret sharing with witness halves) and `methalox-spiritgraph`
+  (integer-only sound and image carriers, with the lamp voices and the Methalox 8th voice). Simulated ceremonies only.
+- Tested building blocks, not yet wired in: founder genesis-share lock, lamp retirement and DOWN rules, SLH-DSA-SHA2-192s
+  verification for major actions, scroll re-deal for 5-of-6, and the quantum-canary key derivation.
+- A `cargo xtask prove` gate: format, a secret-key fence, a guardian shard fence, clippy, build, tests, dependency
+  checks, a multi-node run and fuzz targets.
 
-## Build
+Not built: BFT finality, the Demiurge record and Altar, the lamp stamping itself, the key ceremony with real operators,
+the wallet, and the exchange features. See `docs/PHASED_PLAN.md`.
 
-```bash
-cargo build --release          # 0 errors / 0 warnings
-cargo test                     # 70 unit tests (+1 ignored benchmark)
-cargo test --release -- --ignored bench_ --nocapture --test-threads=1   # signature-verify benchmark
-# binary: target/release/methalox   (or $CARGO_TARGET_DIR/release/methalox)
+## Honest limits
+
+- Not audited. No independent security review has been done.
+- Some dependencies still carry documented advisories with no fix available (see `WORKSPACE_STATUS.md` and `deny.toml`).
+- The classical parts of the node (libp2p transport, secp256k1 account mode) are not post-quantum.
+- SLH-DSA and ML-DSA implementations are recent RustCrypto releases without a known independent audit.
+- No private keys, keystores or chain state are in this repository, and none should ever be committed.
+
+## Build and test
+
+```
+cargo build --workspace
+cargo test --workspace
+cargo xtask prove      # all gates; takes several minutes
 ```
 
-## Subcommands
+Needs a stable Rust toolchain (1.100.1 was used) and, for the fuzz step only, a nightly toolchain with `cargo-fuzz`.
 
-| Command | What it does |
-|---|---|
-| `methalox keygen <mldsa44\|secp256k1\|dual> <account_dir> [card_pubkey_hex]` | New account. Writes `account.pub` (tagged public key hex), `mldsa44.sk` (ML-DSA modes) and — only without a card key — a software `secp256k1.sk` that is **for tests only**. Prints `address=`, `mldsa44_public_key=`, `secp256k1_public_key=`, `quantum_safe=`. Refuses to overwrite. |
-| `methalox account-info <account_dir>` | Mode, address, public keys, which secrets are present |
-| `methalox transfer <rpc> <account_dir> <to_address> <amount>` | Sign with the local keys and submit one XSX transfer |
-| `methalox stake <rpc> <account_dir> <amount>` | Stake (ML-DSA-44 accounts only) |
-| `methalox loadgen <rpc> <account_dir> [count] [amount] [max_secs]` | Back-to-back self-transfers; prints accepted TPS and average tx size |
-| `methalox prepare-tx <rpc> <account_dir> <to> <amount> <tx_file>` | Hardware card flow step 1: write the unsigned tx and print `secp256k1_digest` |
-| `methalox submit-tx <rpc> <account_dir> <tx_file> [secp_signature_hex]` | Step 2: add the card's 64-byte signature (and the local ML-DSA signature for dual), verify, submit |
-| `methalox card-sign-test <secp256k1.sk> <digest_hex>` | **Test-only** stand-in for a card |
-| `methalox private-sign <participant_mldsa44.sk> <payload_hex>` | Sign a private-domain transfer payload (refuses anything else) |
-| `methalox kem-keygen [secret_file]` | New ML-KEM-768 participant keypair |
-| `methalox` (no args) | Runs the node |
+## License
 
-The node never accepts secret key bytes over RPC or P2P.
-
-## Hardware card flow (secp256k1 / dual)
-
-1. Read the card's 33-byte **compressed** secp256k1 public key (hex, starts `02`/`03`) and create
-   the account with it: `methalox keygen dual ~/acct 02ab…` — no secp256k1 secret is written.
-2. `methalox prepare-tx http://127.0.0.1:9933 ~/acct <to> <amount> tx.hex` prints `secp256k1_digest`.
-3. Have the card sign that 32-byte digest as raw ECDSA (no further hashing), return compact
-   `r‖s` (64 bytes) with low-S. A high-S signature is rejected, not normalized.
-4. `methalox submit-tx http://127.0.0.1:9933 ~/acct tx.hex <64-byte signature hex>`.
-
-## Environment variables (node)
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `METHALOX_FOUNDER_ADDRESS` | built-in founder pubkey | Founder's **ML-DSA-44 public key hex** (name kept for compatibility). The built-in founder is the owner's ML-DSA-44 public key (starts `f37c28bf3e3f4343`), whose v13.5 account address is `a36b07140ea2f0c4ba51a38f7857cdc15f9babea4f54dd8a6610eea0756cf782`. 13.5.1 replaces the wrong built-in key that 13.4.1 and 13.5.0 shipped. A saved state file written for a different founder is refused at startup and left untouched. Must be identical on every peer (genesis hash + gossip topics). |
-| `METHALOX_NODE_ADDRESS` | `node_001` | This node's **ML-DSA-44 public key hex** for a producer (the `mldsa44_public_key=` line of `keygen`) |
-| `METHALOX_VALIDATOR_SECRET_FILE` | unset → follower | `<account_dir>/mldsa44.sk`; mode 600; must match `METHALOX_NODE_ADDRESS` |
-| `METHALOX_ENABLE_EXPERIMENTAL_POS` | unset → follower-only | Must be `1` to produce blocks |
-| `METHALOX_PORT` | `4001` | libp2p TCP listen port |
-| `METHALOX_RPC_PORT` / `METHALOX_RPC_BIND` | `9933` / `127.0.0.1` | JSON-RPC HTTP |
-| `METHALOX_BOOTNODE` | unset | `/ip4/<ip>/tcp/<port>/p2p/<PeerId>` |
-| `METHALOX_STATE_FILE` | `chain_state_v13.bin` | Chain state (never commit it) |
-| `METHALOX_PEER_KEY_FILE` | `peer_identity.ed25519` | libp2p identity (mode 600) |
-| `METHALOX_HEARTBEAT_SECS` | `20` | Empty-block interval |
-| `METHALOX_PRIVATE_RPC_TOKEN` | unset → private RPC off | ≥ 32-byte token for `private_domain_*` |
-| `METHALOX_PRIVATE_DB_MASTER_KEY_HEX` | required for private domains | 32-byte hex master key |
-| `METHALOX_PRIVATE_DATA_DIR` | `private_domains` | Encrypted redb domain databases |
-| `METHALOX_DOMAIN_HEX_<HEXID>_AUTHORITY_PUBLIC_KEY_HEX` / `..._SECRET_FILE` | — | Per-domain ML-DSA-44 authority key |
-
-## 3-node local quickstart (throwaway keys)
-
-```bash
-BIN=./target/release/methalox
-W=$(mktemp -d /tmp/methalox-demo.XXXX)
-PK=$($BIN keygen mldsa44 $W/founder | sed -n 's/^mldsa44_public_key=//p')
-common="METHALOX_FOUNDER_ADDRESS=$PK METHALOX_HEARTBEAT_SECS=1"
-env $common METHALOX_ENABLE_EXPERIMENTAL_POS=1 METHALOX_VALIDATOR_SECRET_FILE=$W/founder/mldsa44.sk \
-  METHALOX_NODE_ADDRESS=$PK METHALOX_PORT=5011 METHALOX_RPC_PORT=9951 \
-  METHALOX_STATE_FILE=$W/A.bin METHALOX_PEER_KEY_FILE=$W/A.key $BIN > $W/A.log 2>&1 &
-sleep 2; PEER=$(grep -m1 -o 'Local Peer ID: [A-Za-z0-9]*' $W/A.log | awk '{print $4}')
-for n in 2 3; do
-  env $common METHALOX_BOOTNODE=/ip4/127.0.0.1/tcp/5011/p2p/$PEER METHALOX_PORT=501$n \
-    METHALOX_RPC_PORT=995$n METHALOX_STATE_FILE=$W/$n.bin METHALOX_PEER_KEY_FILE=$W/$n.key \
-    $BIN > $W/$n.log 2>&1 &
-done
-# stop: kill %1 %2 %3 ; then rm -rf $W   (deletes the throwaway keys)
-```
-
-Full automated test (lockstep, all three signing modes incl. the card flow, throughput,
-restart catch-up, invalid input, private-domain anchor, two producers): `scripts/multinode_test.sh`.
-Results: `TEST_REPORT.md`.
-
-## JSON-RPC
-
-Public: `health`, `get_status`, `get_height`, `get_balance` (by **address**), `get_asset_balance`,
-`get_block`, `get_block_size` (new), `get_private_anchor_status`, `submit_tx` (bincode tx bytes as a
-JSON number array). Private (token-gated): `private_domain_*`.
-
-## Documents
-
-- `WHITE_PAPER.md` — design as implemented in 13.5.1, including the signing-mode security statements
-- `CHANGELOG.md` — 13.5.0 → 13.5.1 (and earlier)
-- `TEST_REPORT.md` — real build / unit / multi-node / throughput results
-- `DEPLOYMENT_GUIDE.md` — running a node and creating accounts
+The repository's license is not settled on this branch. `Cargo.toml` files say `Proprietary`, while `main` carries both
+`LICENSE-AGPL.md` and `LICENSE-APACHE.md`. Those files are kept here unchanged until the owner decides.
+Experimental software, no real value. See `LEGAL_DISCLAIMER.md`.

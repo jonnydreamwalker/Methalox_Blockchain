@@ -1,0 +1,47 @@
+# cargo-deny dependency policy for the Methalox workspace.
+[graph]
+all-features = false
+
+[advisories]
+version = 2
+yanked = "deny"
+# Each entry below has no patched release that this workspace can use today. Every reason is
+# specific and reviewed; nothing is ignored wholesale. Remove an entry as soon as its fix lands.
+# The same IDs are listed, with the same reasons, in .cargo/audit.toml for cargo audit.
+ignore = [
+    # bincode 1.3.3 unmaintained (author stopped development). No maintained release exists, and
+    # bincode 1 IS the consensus wire, hash and signing format of every transaction and block, so
+    # it cannot be swapped for another format. The proper fix is an in-house, byte-identical
+    # bincode-1 codec checked against the golden vectors and the recorded-chain replay; not done
+    # this round. No vulnerability is reported, only lack of maintenance.
+    { id = "RUSTSEC-2025-0141", reason = "bincode 1 is the consensus wire format; no maintained release; in-house byte-identical codec planned" },
+    # curve25519-dalek 4.1.3 AVX-512 scalar-multiplication bug, patched in 5.1.0. Pulled in by
+    # bulletproofs 5.0.0 (latest release, pins curve25519-dalek 4) for the private-domain range
+    # proofs. On 4.0.0-4.1.3 the AVX-512 backend is only compiled with a NIGHTLY compiler; every
+    # node, wallet and release build here uses stable rustc 1.100.1, so the affected backend is
+    # not in our binaries. Fix when bulletproofs moves to curve25519-dalek 5 or is replaced.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend only built on nightly for 4.1.3; all builds are stable; bulletproofs 5 pins dalek 4" },
+    # clear_on_drop 0.2.5 unmaintained, pulled in only by bulletproofs 5.0.0 (latest release).
+    # No vulnerability reported. Fix with the bulletproofs replacement above.
+    # (cargo-deny reports unmaintained crates only for direct dependencies, so this ID is listed
+    # in .cargo/audit.toml, where cargo audit reports it, and not here.)
+    # paste 1.0.15 unmaintained: a compile-time proc-macro, pulled in by netlink-packet-core 0.8
+    # via if-watch 3.2.2 (latest) via libp2p-tcp/libp2p-mdns 0.57 (latest). if-watch requires
+    # netlink-packet-core ^0.8, so the paste-free 0.9 cannot be used yet. No runtime code.
+    # (Transitive and unmaintained: listed in .cargo/audit.toml only, for the same reason.)
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+
+[licenses]
+version = 2
+private = { ignore = true }
+confidence-threshold = 0.8
+allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Unicode-DFS-2016", "Zlib", "CC0-1.0", "MPL-2.0", "0BSD", "BSL-1.0", "CDLA-Permissive-2.0", "MIT-0"]

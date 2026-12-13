@@ -1,0 +1,193 @@
+# Methalox workspace: refactor status (local commits only, not pushed)
+
+Base: Methalox v13.5.1 final, src/main.rs sha256 44d02f3f97bb5497baa86a16c8869b33708db354618cf218fd75fa0859eddb6f
+(remote main 27c3507, tag v13.5.1). Genesis hash 1caf0800a4644a471f739aaddbbd7c3c298b2d60c6d58b6a1380af9480930ba5.
+Toolchain: stable rustc 1.100.1 from ~/.rustup; nightly is used for cargo-fuzz only. g++-14 was installed on the
+box for libfuzzer. Build with CARGO_TARGET_DIR=/workspace/methalox-workspace-target. Run all gates: cargo xtask prove.
+
+## Crate layout (lines)
+| crate | lines | contents |
+|---|---|---|
+| methalox-types | 156 | Transaction (field order unchanged), TransactionKind, Block, SyncMessage, PublicSettlementAnchor, CHAIN_ID, anchor validation, escrow relay wire types (EscrowPhase, EscrowReceipt, PrivateRelayRequest/Response) |
+| methalox-crypto | 547 lib.rs + 167 keystore.rs + 139 kem.rs | signing schemes, AccountKey, addresses, signing bytes, verification (ML-DSA-44 via RustCrypto ml-dsa), AccountSigner, MlDsaSigner handle; keystore: every secret key file load, write and generation, secp256k1 test signer; kem: opaque MlKemSecret, private-payload sealing and opening |
+| methalox-ledger | 214 | LedgerState and methods, fee rule, fee split and burn, tail reward, supply constants |
+| methalox-mempool | 101 | Mempool, MAX_MEMPOOL, duplicate check, pending nonce chain, pending debit reservation, pruning |
+| methalox-store | 121 | ChainStore, STATE_MAGIC, state format version, MethaloxChainState / PersistedChainState, state file encode/decode, atomic writer |
+| methalox-consensus | 1,401 | MethaloxChain: block production and validation, fork choice, sync locators, replay, consensus constants, state path, replay-verified load |
+| methalox-net | 197 | libp2p behaviour, build_swarm, persistent peer identity, sync requests, escrow relay command |
+| methalox-private | 2,620 | private domains, KEM envelopes, ZK balance proofs, encrypted redb state, cross-domain escrow, escrow relay processing, domain authority loading |
+| methalox-rpc | 1,427 | build_rpc_module(): the JSON-RPC method table; RPC-only helpers (private DB path, RPC token check, anchor and account tx builders), NODE_VERSION |
+| methalox-cli | 489 | run_client_command and every client command, RPC HTTP client |
+| methalox-env | 197 | Clock and Entropy traits, SystemClock / FixedClock, SeededEntropy, InjectedRng, with_clock / with_entropy |
+| methalox-node | 2,798 main.rs (about 525 production lines, the rest inline tests) + test files | binary: startup, validator key loading, RPC server bind and start, libp2p event loop, block production timer |
+| xtask | 371 | cargo xtask prove, including the secret-key fence |
+| fuzz (separate workspace) | 4 targets | Transaction, Block, SyncMessage, AccountKey decoders, raw ML-DSA verify |
+
+## Done (one local commit per step; golden vectors and replay re-run after every step)
+- Golden vectors captured from the unmodified v13.5.1 source. Recorded 3-node chain replay: blocks 0..80 in the
+  tree, full 294 blocks outside it (METHALOX_FULL_REPLAY=/workspace/methalox-workspace-notes/multinode_chain.json).
+- MethaloxChain split into LedgerState, ChainStore and Mempool; ledger methods on LedgerState. Crates carved out:
+  types, crypto, ledger.
+- ML-DSA-44 verification, signing, key generation and key loading all go through RustCrypto ml-dsa 0.1.3 behind
+  methalox-crypto (module mldsa44, commit 0adc011). pqcrypto is removed from the workspace. See the Dec 13 safety
+  section below.
+- PrivateDomain, escrow and the private relay take &MlDsaSigner, an opaque handle; the private-domain code holds no
+  raw secret keys.
+- Escrow clippy fix with typed parameter structs; cargo fmt. libp2p 0.57 (one allow, scoped to the derive module).
+  serde 1.0.230.
+- Property tests (proptest): XSX supply conservation; sender nonce +1 and no other nonce moves; fee rule.
+- Fuzz: 4 cargo-fuzz targets, run by scripts/fuzz_all.sh (FUZZ_SECS, default 15) and wired into prove.
+- Mixed-version runs (docs/MIXED_VERSION_TEST_PLAN.md), each 32 PASS / 0 FAIL:
+  - M1: A new, B v13.5.1, C new.
+  - M2: A v13.5.1, B new, C v13.5.1.
+  - M3: A new, B new, C v13.5.1 (reference binary sha256 prefix cd9174c76652f17b): 32 PASS / 0 FAIL.
+  - M3 rerun with per-node evidence (A, B = 3d9c355 build sha256 b7c9e8ca95e3a012; C = v13.5.1 cd9174c76652f17b,
+    logged at every node start): 32 PASS / 0 FAIL, 0 failed checks.
+- ML-KEM-768 recipient secrets are opaque (MlKemSecret, zeroized, redacted Debug) and payload sealing and opening
+  (encapsulation, HKDF-SHA256, XChaCha20-Poly1305) live in methalox-crypto; the node never sees a shared secret or
+  derived key. Envelope wire format unchanged (commit 3d9c355).
+- Crates carved out: mempool (e1733f4), store (284c32c), consensus (2ff9384), net (1e78c3f), private (38184ee),
+  rpc (a994bfb), cli (d92a834); clock and randomness injection in methalox-env (836d32f).
+- Dependency graph (every edge points down; no cycles):
+  - env, types: none
+  - crypto -> env, types; store -> types
+  - ledger -> types, crypto; mempool -> types, ledger
+  - consensus -> env, types, crypto, ledger, mempool, store
+  - net -> types, consensus
+  - private -> env, types, crypto, consensus, net
+  - rpc -> types, crypto, ledger, consensus, net, private
+  - cli -> types, crypto, consensus, private, rpc
+  - node (binary) -> types, crypto, ledger, store, consensus, net, private, rpc, cli
+- Clock and randomness: now_secs() and every OsRng use (secp256k1 keygen, payload and private-state nonces,
+  Pedersen blinding, Bulletproof scalars) go through methalox-env. Production installs no override, so they are
+  exactly SystemTime and OsRng. Tests inject FixedClock / SeededEntropy per thread (restored on panic); covered by
+  env and crypto tests (repeatable secp256k1 keygen and payload nonce).
+- consensus keeps per-test-thread state files test-only through its test-state-paths feature, enabled only by
+  methalox-node's dev-dependencies (resolver 2: release builds do not enable it, checked with cargo tree).
+- multinode_test.sh retries the per-node rpc_version query (5 tries, 0.5 s apart).
+- No raw secret keys outside methalox-crypto (commit fba193a). The validator key and block signing, private-request
+  and anchor-tx signing, domain authority loading, account keygen and load, KEM keygen and decapsulation, and the
+  card-sign-test command all go through opaque handles (MlDsaSigner, Secp256k1TestSigner) or keystore functions.
+  Every log and error string is unchanged.
+- Secret-key fence in prove (pure Rust, xtask): fails on mldsa44::SecretKey, secp256k1::SecretKey,
+  SecretKey::from_bytes/from_slice, detached_sign(, mldsa44::keypair(, generate_keypair(, DecapsulationKey or
+  sign_ecdsa( in non-test code outside crates/methalox-crypto. Code under #[cfg(test)] (inline modules and test file
+  modules) is excluded. Unit-tested in xtask.
+
+## Last cargo xtask prove (HEAD 836d32f + this status file)
+| step | result | detail |
+|---|---|---|
+| fmt | PASS | |
+| secret-key fence | PASS | 11 production files scanned, 0 violations |
+| clippy -D warnings | PASS | |
+| release build | PASS | 88 s |
+| test | PASS | 80 node tests (2 ignored: capture tool, full replay without env), 3 env, 2 crypto, 2 xtask |
+| deny | FAIL | known advisories only (9), see table below |
+| audit | FAIL | known advisories only (9), see table below |
+| multinode | PASS | 321 s, 0 failed checks; every node start logged rpc_version=13.5.1 |
+| fuzz | PASS | 4 targets, 10 s each |
+
+## Advisories (updated Dec 13, 2026, commit 0adc011): deny and audit PASS
+Cleared by removing pqcrypto (ML-DSA-44 now entirely on RustCrypto ml-dsa): RUSTSEC-2026-0586, RUSTSEC-2026-0657,
+RUSTSEC-2026-0166, RUSTSEC-2026-0162, RUSTSEC-2026-0163.
+Documented exceptions (no usable patched release; reasons in deny.toml and .cargo/audit.toml, by ID, no blanket ignore):
+| advisory | crate | why it stays | what fixes it |
+|---|---|---|---|
+| RUSTSEC-2025-0141 unmaintained | bincode 1.3.3 | bincode 1 is the consensus wire, hash and signing format; no maintained release | an in-house byte-identical bincode-1 codec checked against golden vectors and replay (not done) |
+| RUSTSEC-2026-0620 AVX-512 scalar mult bug | curve25519-dalek 4.1.3 | on 4.0-4.1.3 the AVX-512 backend is compiled only with nightly; all node/release builds use stable 1.100.1 | bulletproofs moving to dalek 5, or replacing bulletproofs |
+| RUSTSEC-2026-0283 unmaintained | clear_on_drop (via bulletproofs 5.0.0, latest) | no vulnerability reported | same as above |
+| RUSTSEC-2024-0436 unmaintained | paste (compile-time proc-macro via libp2p 0.57 -> if-watch 3.2.2 -> netlink-packet-core ^0.8) | no runtime code; if-watch pins the paste-using 0.8 line | an if-watch release on netlink-packet-core 0.9 |
+cargo-deny reports unmaintained crates only for direct dependencies, so the last two are listed in .cargo/audit.toml only.
+
+## methalox-spiritgraph and the scroll lock (Dec 13, 2026; commits 7591785, 37ac224, 5e2708b)
+Built and tested (code in the tree, tests passing). Design choices still to confirm are marked PENDING.
+- methalox-crypto feature `scroll` (src/scroll.rs, off by default; only methalox-spiritgraph enables it): SIMULATED
+  7-operator ceremony (each operator Shamir-shares its own 32-byte secret 6-of-7 over GF(256); dealer and share hash
+  commitments published up front; K_rel = XOR of the seven secrets, never formed until opening); witness halves
+  (Enoch, Elijah) with seal-time fingerprints; ML-KEM-1024 + HKDF-SHA256 + XChaCha20-Poly1305 capsules (fixed
+  1,933 bytes, AlgSuiteId 0x0001, AAD binds record id, record hash, position, session, lamp, share, witness, KEM
+  ciphertext and nonce); open_scroll needs >= 6 verified lamp pieces AND both halves; with 7 pieces two 6-subsets
+  must agree (detects an inconsistent dealing); verify_opening lets anyone check a published reveal. All secrets in
+  opaque, zeroized handles. ml-kem gets its `hazmat` feature (encapsulate_deterministic with injected randomness).
+- methalox-spiritgraph: integer-only (no f32/f64 anywhere, test-enforced). CORDIC trig (constants in code);
+  RS(255,223) Reed-Solomon written in-crate (no new dependency) with hash-checked numbered frames and interleaving;
+  16-tone FSK sound (16 kHz, 10 ms); strict WAV; strict minimal PNG (stored deflate only); cell-grid image carrier;
+  SPEC-002 voices (mHz, Q16), 7 lobes, golden apex only once CROWNED, sour note only on a real failed check,
+  text + haptic; revealed face image (left half from Enoch's half, right from Elijah's, both need K_rel) with
+  verify_revealed_face; tool `spiritgraph-samples` writes to spiritgraph-samples/ (gitignored, DEMO keys).
+- Measured (release, this box): per lamp sound 5.68 s (181,804-byte WAV, 159-byte payload); image 536x1304 px
+  (700,366-byte PNG, two capsules); make 7 ms, read by both witnesses 25 ms. Noise (SIMULATED white noise only):
+  4/4 exact at +6, 0, -3, -6 dB; 0/4 at -9 and -12 dB (refused, never decoded to wrong data).
+- prove: new step "guardian shard fence" (no crate named *guardian* may reach methalox-spiritgraph or crypto's
+  `scroll` feature, transitively; unit-tested with synthetic manifests; today 0 guardian crates exist).
+- Fuzz: 5 new targets (decode_capsule, decode_sound, decode_image, decode_stream, parse_face_text), 9 in total.
+- Not built: pairwise ML-KEM channels between ceremony operators; ML-DSA opening receipts; a second independently
+  written renderer (Phase 5 gate); real speaker/microphone measurement.
+- prove at 5e2708b: fmt PASS; secret-key fence PASS (24 files, 0 violations); guardian shard fence PASS (15 crates,
+  0 guardian crates, 0 violations); clippy PASS; build PASS 87 s; test PASS 139 s (spiritgraph 17 integration + 3
+  unit, crypto scroll 2, xtask 4); deny FAIL and audit FAIL on the same 9 known advisories only (no new advisory);
+  multinode PASS 409 s, 0 failed checks; fuzz PASS, 9 targets.
+- Workspace Cargo.toml: dev-profile opt-level 3 for ml-kem, module-lattice, sha3, keccak (test speed only).
+
+## Open items and known limits
+- Fence limits: the KEM checks are name-based (decapsulate(, secret_key_bytes, shared_secret, the ML-KEM HKDF
+  labels). The node API takes only &MlKemSecret, which has no byte accessor, so the type system enforces the rest.
+- Randomness that cannot be injected (drawn inside the libraries): ML-KEM-768 key generation and encapsulation (ml-kem), the bulletproofs range-proof transcript RNG,
+  and libp2p's Ed25519 peer key generation.
+- cli depends on rpc only for new_account_transaction; moving that builder down (to consensus) would let cli drop
+  rpc. Left as is: it is still a downward edge.
+- private keeps the fixed test DB master key test-only through its test-db-key feature (dev-dependency only).
+- No golden vector for private envelope bytes: nonces are random, so the KEM move is covered by round-trip,
+  wrong-key, key-rotation and auditor tests plus an unchanged byte-level port of HKDF info and AEAD calls.
+
+## Methalox 8th voice DECIDED (Dec 13, 2026)
+- DECIDED by Jonny: the Methalox 8th voice (k = 8, near 880 Hz) sings in every state that carries a Methalox stamp:
+  SEALED, SEALED awaiting crown, CROWNED and WITNESSED. While BUILDING only the 7 lamp voices play. Methalox is not a
+  lamp; the face keeps lamp_voices ([Voice; 7]) and methalox_voice (Option) apart. The golden apex lights only at
+  CROWNED and stays lit at WITNESSED. The config switch (MethaloxVoice / DisplayConfig) is removed; the face state is
+  FaceState (Building, Sealed, AwaitingCrown, Crowned, Witnessed).
+- DECIDED by Jonny: only in AWAITING CROWN the Methalox voice pulses ("calling the 7th"): integer triangle envelope,
+  period 16,000 samples (1 s at 16 kHz), from 1/4 amplitude (floor 16384 Q16) to full and back. Steady tone in SEALED
+  with all 7, CROWNED and WITNESSED. verify_methalox_tone refuses a pulse elsewhere or a steady tone while awaiting
+  crown. Text line: methalox_8th_voice=present tone=pulsing period_samples=16000 floor_q16=16384; haptic adds 8
+  repeating taps (80 ms on, 920 ms off) while awaiting crown.
+- Missing or altered 8th voice in any stamped state, or an 8th voice present while BUILDING, fails deterministically.
+- Golden vectors updated on purpose: voices/face_numbers now include the 8th voice at CROWNED; new vectors for
+  voices_building, face_numbers_sealed / awaiting_crown / witnessed, pulse_envelope and chord_awaiting_crown_pcm.
+- Samples regenerated in spiritgraph-samples/, with chord_awaiting_crown.wav, chord_building.wav, chord_witnessed.wav.
+- Docs: spec O13 and 7.5, white paper, phased plan marked DECIDED; spec 7.3 now says witnesses publish fingerprints of
+  their halves; design note that the scroll yields render seeds (pending Jonny's okay).
+- Prove after the 8th-voice change: fmt, secret-key fence, guardian shard fence, clippy, build, test, multinode (0 failed checks) and fuzz (9 targets) PASS; deny and audit FAIL on the same 9 known advisories only.
+
+## Safety features round (Dec 13, 2026; commits 0adc011, 4087d7e, a6610a7, ce34b0b; local only, nothing pushed)
+Built (code in the tree, tests passing):
+- ML-DSA-44 on RustCrypto ml-dsa only (crates/methalox-crypto/src/mldsa44.rs). Same byte formats (1312 / 2420 /
+  2560-byte FIPS 204 mldsa44.sk). Existing key files load through ml-dsa from_expanded (deprecated in ml-dsa, used in
+  exactly one place, after an s1/s2 range check, and the derived public key is compared with the configured one).
+  Signing stays hedged, empty context, randomness from methalox-env (so tests can seed it). One-time cross-check before
+  pqcrypto was removed: 300 pqcrypto keypairs, keys load, derived public keys match, signatures verify both ways.
+  Tests: 7 in mldsa44 plus the existing recorded-chain and golden signature checks.
+- Founder genesis-share lock module (crates/methalox-ledger/src/founder_lock.rs, spec 14.2): 18 tests (spec names
+  plus view, genesis config and a small exhaustive floor check). The lock follows rotation through a founder lock
+  group: every address that has held the role stays bound, and the group's balance + staked may not fall below the
+  still-locked amount. This is at least as strict as the spec's PROPOSED per-address share; Jonny to confirm.
+  Not wired into consensus, the state file or RPC: activation (upgrade or fresh genesis) is OPEN, and the founder
+  kinds of 14.1 it hooks into are not built.
+- Lamp rules (crates/methalox-spiritgraph/src/lamp_rules.rs, spec 6.7 point 5 and 6.9): 10 tests. Retirement needs
+  the founder declaration plus one witness co-signature, 30-day withdrawable window, Guardian advice logged without
+  authority, records sealed earlier stay valid and are marked. DOWN only when a quorum of independent sources sees
+  no new block for the wait; a live chain with failing stamps is censorship (resend from fresh address, different
+  relay, raise fee, alert; no switch). PROPOSED constants: PROPOSED_DOWN_WAIT_SECS = 86,400, PROPOSED_DOWN_SOURCE_QUORUM = 3.
+- SLH-DSA-SHA2-192s major-action verification (crates/methalox-crypto/src/slhdsa.rs, spec 18.2), RustCrypto slh-dsa
+  0.2.0 (pure Rust, FIPS 205; first stable release Dec 3 2026 after a long rc series; about 2.1M downloads; no
+  independent audit known). 6 tests with a labelled TEST-ONLY key. Verification only.
+Not built this round (stopped for time, in order): the gap re-deal of the scroll (5-of-6 on retirement, fresh 6-of-7
+on replacement; needs the scroll module generalised from a fixed 7 lamps), the quantum canary escrow and safety mode
+(18.1), the SLH-DSA TransactionKind carriage, Kani harnesses (18.4). The rolling backup-set switch is not built
+because its gating is OPEN (spec 6.8). The N-version second implementation (18.3) is out of scope.
+
+
+### cargo xtask prove at ce34b0b (Dec 13, 2026): RESULT PASS, all 10 steps
+fmt PASS; secret-key fence PASS (26 files, 0 violations); guardian shard fence PASS (15 crates, 0 violations); clippy
+-D warnings PASS; release build PASS 91 s; test PASS 159 s; deny PASS; audit PASS (first time: no failing advisory,
+four documented exceptions above); multinode PASS 411 s, 0 failed checks; fuzz PASS, 9 targets.

@@ -1,0 +1,13 @@
+[package]
+name = "methalox-types"
+version = "13.5.1"
+edition = "2021"
+description = "Methalox wire types (Transaction, Block, SyncMessage, PublicSettlementAnchor)"
+license = "Proprietary"
+publish = false
+rust-version = "1.87"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+hex = "0.4"

@@ -1,0 +1,10 @@
+[package]
+name = "methalox-mempool"
+version = "13.5.1"
+edition = "2021"
+publish = false
+description = "MethaloxChain pending-transaction pool (moved from the v13.5.1 node, behavior unchanged)"
+
+[dependencies]
+methalox-types = { path = "../methalox-types" }
+methalox-ledger = { path = "../methalox-ledger" }

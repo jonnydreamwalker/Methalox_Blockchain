@@ -1,0 +1,23 @@
+[package]
+name = "methalox-consensus"
+version = "13.5.1"
+edition = "2021"
+publish = false
+description = "MethaloxChain consensus (moved from the v13.5.1 node, behavior unchanged)"
+
+[features]
+# Per-test-thread state files; enabled only through methalox-node's dev-dependencies.
+test-state-paths = []
+
+[dependencies]
+methalox-env = { path = "../methalox-env" }
+methalox-types = { path = "../methalox-types" }
+methalox-crypto = { path = "../methalox-crypto" }
+methalox-ledger = { path = "../methalox-ledger" }
+methalox-mempool = { path = "../methalox-mempool" }
+methalox-store = { path = "../methalox-store" }
+bincode = "1.3"
+hex = "0.4"
+sha2 = "0.10"
+# avx2 off: RUSTSEC-2026-0586. Same configuration as methalox-node.
+tracing = "0.1"

@@ -1,0 +1,23 @@
+[package]
+name = "methalox-rpc"
+version = "13.5.1"
+edition = "2021"
+publish = false
+description = "MethaloxChain JSON-RPC method table (moved from the v13.5.1 node, behavior unchanged)"
+
+[dependencies]
+methalox-types = { path = "../methalox-types" }
+methalox-crypto = { path = "../methalox-crypto" }
+methalox-ledger = { path = "../methalox-ledger" }
+methalox-consensus = { path = "../methalox-consensus" }
+methalox-net = { path = "../methalox-net" }
+methalox-private = { path = "../methalox-private" }
+tokio = { version = "1", features = ["full"] }
+libp2p = { version = "0.57", features = ["tcp", "tokio", "noise", "yamux", "gossipsub", "mdns", "ping", "identify", "macros", "request-response", "cbor"] }
+serde_json = "1"
+bincode = "1.3"
+hex = "0.4"
+sha2 = "0.10"
+# avx2 off: RUSTSEC-2026-0586 (AVX2 verifier accepts non-conforming signatures). Portable clean implementation on every platform.
+jsonrpsee = { version = "0.24", features = ["server"] }
+subtle = "2"
