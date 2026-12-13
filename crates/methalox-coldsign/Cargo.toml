@@ -1,0 +1,27 @@
+[package]
+name = "methalox-coldsign"
+version = "13.5.1"
+edition = "2021"
+description = "Hardware cold-wallet signing for Methalox: canonical signing request and response envelopes, device-neutral HardwareSigner trait, transport framing, and the wallet-side flow (software only; no device is shipped)"
+license = "BUSL-1.1"
+publish = false
+rust-version = "1.87"
+
+[dependencies]
+methalox-env = { path = "../methalox-env" }
+methalox-types = { path = "../methalox-types" }
+methalox-crypto = { path = "../methalox-crypto" }
+methalox-ledger = { path = "../methalox-ledger" }
+bincode = "1.3"
+rand = "0.8"
+sha2 = "0.10"
+
+[features]
+# A software reference device for tests and integrators. It generates its keys in memory and
+# never writes them anywhere. Off by default so no production build carries it.
+emulator = ["methalox-crypto/slh-signer"]
+
+[dev-dependencies]
+hex = "0.4"
+# Enables the emulator for this crate's own tests.
+methalox-coldsign = { path = ".", features = ["emulator"] }

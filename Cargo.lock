@@ -2561,6 +2561,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "methalox-coldsign"
+version = "13.5.1"
+dependencies = [
+ "bincode",
+ "hex",
+ "methalox-coldsign",
+ "methalox-crypto",
+ "methalox-env",
+ "methalox-ledger",
+ "methalox-types",
+ "rand 0.8.8",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "methalox-consensus"
 version = "13.5.1"
 dependencies = [

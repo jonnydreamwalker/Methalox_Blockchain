@@ -34,3 +34,6 @@ zeroize = "1"
 # The scroll lock (ML-KEM-1024 capsules, lamp pieces, witness halves). Off by default; only
 # methalox-spiritgraph enables it. The prove guardian fence checks no guardian crate reaches it.
 scroll = []
+# SlhDsaSigner: an opaque SLH-DSA-SHA2-192s signing handle for wallet tools and device emulators
+# (the chain itself only verifies). Off by default; methalox-coldsign enables it for its emulator.
+slh-signer = []

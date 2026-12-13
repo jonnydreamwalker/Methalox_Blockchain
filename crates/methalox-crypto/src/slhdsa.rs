@@ -34,6 +34,22 @@ pub enum MajorAction {
 }
 
 impl MajorAction {
+    /// Every major action, in tag order.
+    pub const ALL: [MajorAction; 7] = [
+        MajorAction::FounderRotation,
+        MajorAction::FounderRecovery,
+        MajorAction::CexSwitch,
+        MajorAction::LampRetirement,
+        MajorAction::LampReplacement,
+        MajorAction::CanarySafetyModeExit,
+        MajorAction::FounderLockExtension,
+    ];
+
+    /// The action a tag byte names, or None for an unknown tag (0 is not an action).
+    pub fn from_tag(tag: u8) -> Option<MajorAction> {
+        Self::ALL.into_iter().find(|a| a.tag() == tag)
+    }
+
     pub fn tag(self) -> u8 {
         match self {
             MajorAction::FounderRotation => 1,
@@ -112,6 +128,71 @@ pub fn verify_major_action_signer(
         return Err(MajorActionError::InvalidSlhDsaSignature);
     }
     Ok(())
+}
+
+/// Opaque SLH-DSA-SHA2-192s signing handle for client-side tools and device emulators (feature
+/// "slh-signer"). The chain never holds an SLH-DSA private key; this exists so a wallet tool or
+/// a hardware-device emulator can produce the second signature without the secret bytes leaving
+/// methalox-crypto. Signing is the hedged FIPS 205 variant (fresh randomness per signature).
+#[cfg(feature = "slh-signer")]
+pub struct SlhDsaSigner {
+    sk: slh_dsa::SigningKey<Sha2_192s>,
+}
+
+#[cfg(feature = "slh-signer")]
+impl std::fmt::Debug for SlhDsaSigner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SlhDsaSigner(<redacted>)")
+    }
+}
+
+#[cfg(feature = "slh-signer")]
+impl SlhDsaSigner {
+    /// Seed length n of SLH-DSA-SHA2-192s (FIPS 205 Table 2).
+    const SEED_BYTES: usize = 24;
+
+    /// Generate a fresh keypair in memory from methalox-env entropy. Returns the 48-byte
+    /// public key; the secret stays in the handle.
+    pub fn generate() -> ([u8; SLH_DSA_SHA2_192S_PUBLIC_KEY_BYTES], Self) {
+        use rand::RngCore;
+        let mut sk_seed = zeroize::Zeroizing::new([0u8; Self::SEED_BYTES]);
+        let mut sk_prf = zeroize::Zeroizing::new([0u8; Self::SEED_BYTES]);
+        let mut pk_seed = [0u8; Self::SEED_BYTES];
+        let mut rng = methalox_env::InjectedRng;
+        rng.fill_bytes(&mut sk_seed[..]);
+        rng.fill_bytes(&mut sk_prf[..]);
+        rng.fill_bytes(&mut pk_seed);
+        let sk = slh_dsa::SigningKey::<Sha2_192s>::slh_keygen_internal(
+            &sk_seed[..],
+            &sk_prf[..],
+            &pk_seed,
+        );
+        let signer = Self { sk };
+        (signer.public_key(), signer)
+    }
+
+    pub fn public_key(&self) -> [u8; SLH_DSA_SHA2_192S_PUBLIC_KEY_BYTES] {
+        let vk: &slh_dsa::VerifyingKey<Sha2_192s> = self.sk.as_ref();
+        let mut out = [0u8; SLH_DSA_SHA2_192S_PUBLIC_KEY_BYTES];
+        out.copy_from_slice(&vk.to_vec());
+        out
+    }
+
+    /// Sign a major action: the message is slh_message(action, signing_bytes) under the
+    /// Methalox major-action context, so the result verifies with verify_major_action_signer.
+    pub fn sign_major_action(&self, action: MajorAction, signing_bytes: &[u8]) -> Vec<u8> {
+        use rand::RngCore;
+        let mut opt_rand = [0u8; Self::SEED_BYTES];
+        methalox_env::InjectedRng.fill_bytes(&mut opt_rand);
+        self.sk
+            .try_sign_with_context(
+                &slh_message(action, signing_bytes),
+                MAJOR_ACTION_SLH_CONTEXT,
+                Some(&opt_rand),
+            )
+            .expect("the major-action context is shorter than 255 bytes")
+            .to_vec()
+    }
 }
 
 #[cfg(test)]
@@ -238,6 +319,32 @@ mod tests {
         assert!(vk
             .try_verify_with_context(&slh_message(MajorAction::FounderRotation, BYTES), b"", &sig)
             .is_err());
+    }
+
+    #[test]
+    fn major_action_tags_round_trip_and_zero_is_no_action() {
+        for a in MajorAction::ALL {
+            assert_eq!(MajorAction::from_tag(a.tag()), Some(a));
+        }
+        assert_eq!(MajorAction::from_tag(0), None);
+        assert_eq!(MajorAction::from_tag(8), None);
+        assert_eq!(MajorAction::ALL.len(), 7);
+    }
+
+    #[cfg(feature = "slh-signer")]
+    #[test]
+    fn slh_signer_signature_verifies_as_a_major_action_and_is_hedged() {
+        let (pk, signer) = SlhDsaSigner::generate();
+        assert_eq!(pk.len(), SLH_DSA_SHA2_192S_PUBLIC_KEY_BYTES);
+        let sig = signer.sign_major_action(MajorAction::CexSwitch, BYTES);
+        assert_eq!(sig.len(), SLH_DSA_SHA2_192S_SIGNATURE_BYTES);
+        let msg = slh_message(MajorAction::CexSwitch, BYTES);
+        assert!(verify_slh_dsa_sha2_192s(&pk, &msg, &sig));
+        let other = slh_message(MajorAction::LampRetirement, BYTES);
+        assert!(!verify_slh_dsa_sha2_192s(&pk, &other, &sig));
+        let sig2 = signer.sign_major_action(MajorAction::CexSwitch, BYTES);
+        assert_ne!(sig, sig2, "hedged signing uses fresh randomness");
+        assert_eq!(format!("{signer:?}"), "SlhDsaSigner(<redacted>)");
     }
 
     #[test]
