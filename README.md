@@ -6,6 +6,10 @@ settlement domains (ML-KEM-768 envelopes, Bulletproofs balance proofs, cross-dom
 anchored on the public chain. Research software only — no real value, not audited
 (see `LEGAL_DISCLAIMER.md` in the repository).
 
+**Consensus note:** Eligibility is a deterministic stake-weighted lottery (SHA-256), **not** a VRF.
+There is no BFT finality or slashing in this release. Network transport is classical (Ed25519 + Noise).
+See `WHITE_PAPER.md` for the exact status.
+
 | | |
 |---|---|
 | Software version | `13.5.1` (`NODE_VERSION`, Cargo `version`) |
