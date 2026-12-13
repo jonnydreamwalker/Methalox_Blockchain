@@ -51,6 +51,7 @@ allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", 
 # MethaloxChain's own crates, licensed BUSL-1.1 by the owner (Jonathan B. Roberts, Dec 13, 2026).
 exceptions = [
     { allow = ["BUSL-1.1"], crate = "methalox" },
+    { allow = ["BUSL-1.1"], crate = "methalox-bft" },
     { allow = ["BUSL-1.1"], crate = "methalox-cli" },
     { allow = ["BUSL-1.1"], crate = "methalox-consensus" },
     { allow = ["BUSL-1.1"], crate = "methalox-crypto" },

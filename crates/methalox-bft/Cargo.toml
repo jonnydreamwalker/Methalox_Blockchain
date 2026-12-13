@@ -1,0 +1,22 @@
+[package]
+name = "methalox-bft"
+version = "13.5.1"
+edition = "2021"
+description = "BFT finality for Methalox: an engine-neutral consensus interface, the Malachite adapter, vote write-ahead log, commit certificates, equivocation evidence and slashing split, and the engine switch (not wired into the node yet)"
+license = "BUSL-1.1"
+publish = false
+# Malachite 0.9 needs Rust 1.88.
+rust-version = "1.88"
+
+[dependencies]
+methalox-crypto = { path = "../methalox-crypto" }
+sha2 = "0.10"
+hex = "0.4"
+# Primary BFT engine (DECIDED, founder, Dec 13 2026). Pinned exactly; pre-1.0. Apache-2.0.
+# Only src/malachite.rs may name these crates; no Malachite type is public.
+malachitebft-core-consensus = { package = "arc-malachitebft-core-consensus", version = "=0.9.0", default-features = false }
+malachitebft-core-types = { package = "arc-malachitebft-core-types", version = "=0.9.0", default-features = false }
+malachitebft-core-votekeeper = { package = "arc-malachitebft-core-votekeeper", version = "=0.9.0", default-features = false }
+
+[dev-dependencies]
+proptest = "1"

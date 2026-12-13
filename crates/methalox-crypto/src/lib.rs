@@ -547,6 +547,14 @@ impl MlDsaSigner {
     pub fn sign(&self, msg: &[u8]) -> Vec<u8> {
         self.sign_detached(msg).as_bytes().to_vec()
     }
+
+    /// Deterministic ML-DSA-44 signature over msg, as bytes (FIPS 204 deterministic variant).
+    /// Only for engines that require identical re-signs; hedged `sign` is the default.
+    pub fn sign_deterministic(&self, msg: &[u8]) -> Vec<u8> {
+        mldsa44::sign_deterministic(msg, &self.sk)
+            .as_bytes()
+            .to_vec()
+    }
 }
 
 #[cfg(test)]

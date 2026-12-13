@@ -218,6 +218,19 @@ pub fn detached_sign(msg: &[u8], sk: &SecretKey) -> DetachedSignature {
     DetachedSignature(Box::new(out))
 }
 
+/// Deterministic ML-DSA-44 signature over msg (FIPS 204 deterministic variant, empty context):
+/// the same key and message always give the same bytes. For engines that re-sign a message and
+/// reject a peer whose two copies differ (Commonware Simplex nullify votes). Hedged signing
+/// (detached_sign) stays the default everywhere else. Both verify identically.
+pub fn sign_deterministic(msg: &[u8], sk: &SecretKey) -> DetachedSignature {
+    let sig =
+        sk.0.sign_deterministic(msg, &[])
+            .expect("ML-DSA-44 deterministic signing with an empty context cannot fail");
+    let mut out = [0u8; SIGNATURE_BYTES];
+    out.copy_from_slice(sig.encode().as_slice());
+    DetachedSignature(Box::new(out))
+}
+
 /// Verify a detached signature over msg (empty context) with RustCrypto ml-dsa.
 pub fn verify_detached_signature(
     sig: &DetachedSignature,
@@ -248,6 +261,24 @@ pub fn verify_raw(public_key: &[u8], msg: &[u8], signature: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn deterministic_signing_is_repeatable_and_verifies() {
+        let (pk, sk) = super::keypair();
+        let a = super::sign_deterministic(b"vote", &sk);
+        let b = super::sign_deterministic(b"vote", &sk);
+        assert_eq!(a.as_bytes(), b.as_bytes());
+        assert!(super::verify_raw(pk.as_bytes(), b"vote", a.as_bytes()));
+        assert_ne!(
+            super::sign_deterministic(b"other", &sk).as_bytes(),
+            a.as_bytes()
+        );
+        // Hedged signing stays randomized and also verifies.
+        let h1 = super::detached_sign(b"vote", &sk);
+        let h2 = super::detached_sign(b"vote", &sk);
+        assert_ne!(h1.as_bytes(), h2.as_bytes());
+        assert!(super::verify_raw(pk.as_bytes(), b"vote", h1.as_bytes()));
+    }
+
     use super::*;
     use methalox_env::{with_entropy, SeededEntropy};
 

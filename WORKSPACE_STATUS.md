@@ -258,3 +258,22 @@ Still open: the new chain id, the activation rule and wiring, a timestamp proof 
   amount commitment, signing-key rotation bytes, escrow receipt signing bytes and relay request. 2 tests plus an
   ignored capture test. Captured from current v13.5.1 behaviour; existing v13 vectors unchanged.
 - v13.5.2 avx2 hotfix: still OPEN, not touched.
+
+## Phase 1 BFT finality: crates/methalox-bft (Dec 13, 2026; commits b2f8b50, 3200f9d, ccb3d7b, 2a1fd9a + docs)
+BUILT means code that builds plus a passing named test. Nothing below is wired into methalox-consensus or the node
+(new chain id and activation height OPEN); v13 golden vectors, replay, tx field order and wire types unchanged.
+- BUILT: engine-neutral trait (ConsensusEngine step-driven + HostedEngine for async engines that own their runtime;
+  SharedSigner callable any time; hedged default, deterministic ML-DSA-44 option in methalox-crypto). Trait commit 3200f9d
+  (first version b2f8b50).
+- BUILT: Malachite 0.9.0 adapter with block-validity hook; commit certificate (3 sigs 7,369 B; 21 validators max 51,289 B;
+  budget 64 KiB); crash-safe vote WAL; equivocation and nullify+finalize evidence; 85/15 slash split; jail, freeze and the
+  21-day unbonding lock (DECIDED t375u) in methalox-bft::penalty; engine switch (600 s stall auto-proposal, >2/3 stake
+  certificate, one activation height, 3600 s cooldown, WAL fence = halt instead of fork).
+- Stake weighting DECIDED for every engine (t373u); Commonware must count stake.
+- Tests (all pass, release): 8 gate (bft_gate.rs), 4 switch (incl. end-to-end Malachite -> test-only mock -> Malachite with
+  a crash during the switch), 8 WAL/slash/evidence, 4 penalty unit tests, plus methalox-crypto deterministic signing.
+- Measured (in-process, 4 validators): about 10-14 ms per height with no delay, about 157-159 ms with 50 ms modeled delay.
+- DESIGNED only: Guardian evidence filing and advice-only wallet flags; Demiurge pair cross-stamp chain by commit-reveal.
+- NOT done: Commonware adapter (other worker; being tested), consensus/node wiring, finalized_block_is_never_reorganised,
+  validator-set changes, sync, network codec, stake-weighted proposer selection (round robin now), Malachite lock replay,
+  mixed-version activation. OPEN: slashed fraction, unjail rule, chain id, activation height.

@@ -37,7 +37,7 @@ The honest summary of where the project stands: the base chain is released and t
 |---|---|---|
 | 4 | The released chain, v13.5.1 | **LIVE** |
 | 5 | Workspace refactor (12 crates, mixed-version tests) | **IN DEVELOPMENT** (local, unreleased) |
-| 6 | BFT finality | **DESIGNED** (engine choice is an open decision) |
+| 6 | BFT finality | **BUILT in isolation, NOT wired** (Malachite primary, decided; Commonware backup being tested; chain id and activation height open) |
 | 7 | Logos records and states | **DESIGNED** |
 | 8 | Seven lamps and the seal rule | **DESIGNED** |
 | 9 | Spirit Graph as the bridge | **DESIGNED** |
@@ -178,19 +178,47 @@ The refactor follows one rule: move code without changing behaviour, checking go
 - ML-DSA-44 verification now goes through the RustCrypto `ml-dsa` implementation. Signing and key loading still use the older `pqcrypto-mldsa` crate with its AVX2 code path switched off. A written plan covers the full switch; it is not implemented.
 - The dependency-policy (`deny`) and vulnerability-scan (`audit`) steps **fail on purpose** on nine known advisories (for example, unmaintained crates and an AVX2 verifier issue that is mitigated rather than fixed). No advisory has been suppressed with an ignore entry.
 
-## 6. BFT finality — DESIGNED
+## 6. BFT finality — engine BUILT and tested in isolation, NOT wired into the chain
 
-The released chain can reorganise up to 64 blocks. The design adds BFT finality: after an activation height, a BFT engine decides blocks, a committed block is never reorganised, and longest-chain fork choice stops applying above that height. Earlier blocks still replay under the 13.5.1 rules, and the full-replay test keeps passing.
+The released chain can reorganise up to 64 blocks. The design adds BFT finality: after an activation height, a BFT engine decides blocks, a committed block is never reorganised, and longest-chain fork choice stops applying above that height. Earlier blocks still replay under the 13.5.1 rules. The new chain id and the activation height are open decisions, so the finality crate (methalox-bft) is not connected to the running chain yet.
 
-**Engine choice — open decision.** Malachite (Rust, Apache-2.0, Tendermint algorithm, maintained by Circle, pre-1.0) is recommended. The alternative is Commonware's consensus primitives, which need more assembly. Writing a BFT engine from scratch is rejected, because subtle consensus bugs need an audit that is not yet affordable. Before committing, a spike must show that the engine's signing hooks accept ML-DSA-44 votes.
+### 6.1 Two engines behind one interface — DECIDED Dec 13, 2026
+
+- **Malachite** (Rust, Apache-2.0, Tendermint algorithm, version 0.9.0 pinned) is the primary engine. **BUILT:** an adapter inside methalox-bft with real block checking (a block that fails validation is never committed). Tests: bft_four_validators_commit_with_one_byzantine, invalid_block_is_never_committed, bft_no_conflicting_commits_property, bft_halts_safely_below_two_thirds_online, bft_resumes_after_partition_heals.
+- **Commonware** (Rust, MIT or Apache-2.0) is the backup engine. **BEING TESTED:** a standalone spike exists; its adapter against the same interface is being written and is not built yet.
+- Both engines sit behind one engine-neutral interface. No engine type leaves the crate. Votes are signed with ML-DSA-44 through methalox-crypto, and a write-ahead log on disk refuses to sign two different votes for the same slot, even after a crash. Test: wal_restart_prevents_double_sign.
+- **Both engines count stake** (decided Dec 13, 2026): more than two thirds of total stake is needed, never a head count.
+
+### 6.2 Switching engines safely — DESIGNED and BUILT (tested with a test-only second engine)
+
+- A node never switches engines on its own. If no block is finalized for **10 minutes**, every node automatically **proposes** the same switch.
+- The switch happens only with a **certificate signed by validators holding more than two thirds of stake**, naming the target engine and **one activation height**. All nodes change at that height.
+- After a switch there is a **1-hour cooldown** before a planned return, unless the new engine also stalls for 10 minutes.
+- **Safe halt instead of a fork.** A validator that already committed to a block at that height in the old engine refuses to sign the switch, and after signing it refuses further old-engine votes at that height. If too many validators already committed, the chain stops rather than splitting.
+- Tests: switch_certificate_accept_and_reject (below two thirds, wrong height, other chain, tampered signature), stall_monitor_proposes_only_after_600_seconds, switch_back_respects_cooldown_unless_stalled, wal_fences_old_engine_after_switch_signature, and switch_malachite_to_mock_and_back_end_to_end_with_a_crash (four validators move from Malachite to a test-only engine after a stall, one node crashes during the switch and recovers, then all return to Malachite at one height after the cooldown, with no conflicting blocks). The real Commonware engine is not yet part of this test.
+
+### 6.3 Cheating and slashing — evidence and split BUILT; stake handling BUILT in the crate, NOT wired
+
+- Signing two different votes for the same slot, or both skipping and finalizing the same view (Commonware), is objective evidence. Tests: equivocation_evidence_is_detected_and_slashable, nullify_and_finalize_in_one_view_is_evidence.
+- **Only cryptographic evidence slashes.** The slash goes **85% to the treasury vault and 15% to the reporter**, in whole units, with nothing created or lost. Tests: slash_split_is_85_15_with_remainder_to_treasury, slash_split_conserves_supply.
+- The offending validator is **jailed at once** and its **stake is frozen** until the slash is applied. Leaving stake goes through a **21-day unbonding lock** (DECIDED Dec 13, 2026); evidence found during the lock still slashes. Tests: evidence_jails_freezes_and_reaches_stake_in_the_lock, unbonding_lock_is_21_days, withdrawn_stake_is_out_of_reach.
+- The **Guardian** (DESIGNED) watches for double votes, files the evidence, and flags fund movement on the cheater's known wallets (stake, reward and withdrawal addresses) as **advice only**. Guessing that other wallets belong to the cheater is a flag for human review and never moves funds.
+- Open: how much of the stake one offence slashes, and how a jailed validator is released.
+
+### 6.4 Demiurge pair cross-stamp chain — DESIGNED
+
+The chain used to cross-stamp each Demiurge pair is chosen by the same commit-reveal random draw as the Seven-Certificate print (section 14), so no single party can steer the choice.
+
+### 6.5 Measured, not promised
+
+On a four-validator in-process simulation with ML-DSA-44 votes (finality_latency_measured): about 10 to 14 ms per height with no network delay and about 157 to 159 ms with a modeled 50 ms one-way delay. A commit certificate with 3 signatures is 7,369 bytes; with the 21-validator cap it is at most 51,289 bytes, within a 64 KiB budget (commit_certificate_size_within_budget). Real networks will be slower.
 
 Costs, stated plainly:
 
-- The engine is pre-1.0, so its API may change; types would be pinned and kept behind one crate.
-- Tendermint halts when more than one third of voting power is offline. Today's chain keeps producing blocks. That is the price of finality.
-- ML-DSA signatures are large (2,420 bytes) and do not aggregate. A commit certificate needs signatures from more than two thirds of voting power: about 7 KB with 4 validators, 36 KB with 21 and 162 KB with 100, against a 600 KB block limit. The first release would cap the validator set.
-- The target of about one second to finality is a target, not a measurement. A gate requires measuring and publishing the real latency on a four-validator simulation.
-- Fault model: safety needs Byzantine stake below one third; liveness needs more than two thirds online.
+- The engines are pre-1.0 or fast-moving, so versions are pinned and kept behind one crate.
+- A BFT chain halts when more than one third of stake is offline. Today's chain keeps producing blocks. That is the price of finality.
+- ML-DSA signatures are large (2,420 bytes) and do not aggregate, so the first release caps the validator set.
+- Fault model: safety needs cheating stake below one third; progress needs more than two thirds online.
 
 ## 7. The Logos layer: records and states — DESIGNED
 
@@ -250,6 +278,8 @@ An attacker can force the six-lamp path by stalling one lamp, so the six-lamp nu
 Before a lamp operator signs approval of record R at position P, it writes (P, R) to durable storage and flushes it. It then refuses to approve any different record at P, including after a restart. Positions are keyed by record index and checkpoint number, not by BFT round, so a new proposer cannot obtain a second approval. After a crash, the operator can only be in the "written, not yet posted" state, and re-posts the same root. If its storage is lost or rolled back, it reconciles against its own chain history and refuses to sign anything it cannot reconcile. The full safety argument, covering restart, view changes, key compromise and correlated operators, is in the specification. The state machine and quorum rule are to be model-checked (stateright) as a phase gate; that has not been done.
 
 ### 8.6 Lamp quantum policy: firewall plus readiness — DESIGNED (decided Dec 13, 2026; not built)
+
+**Methalox is quantum-ready from genesis; connected lamps must catch up.** Methalox signs accounts and blocks with ML-DSA-44 (NIST FIPS 204) from its first block, and major actions are designed to need an SLH-DSA (NIST FIPS 205) signature as well. Status: ML-DSA-44 signing is LIVE in the released chain; the dual ML-DSA plus SLH-DSA check for major actions is BUILT in methalox-crypto with tests (for example major_action_with_both_signatures_is_accepted) but is not yet carried in transactions. Connected lamp chains do not get full trust just by being connected: each must meet the readiness standard (spec 6.7) first. Until it does, a lamp stays behind the Guardian firewall described below, where it can stamp and anchor but never authorize anything on Methalox.
 
 The lamps are outside chains whose cryptography Methalox does not control, so the policy combines a firewall with readiness. **Firewall:** lamps only stamp. A lamp adds a timestamp and an anchor and never holds authority; every Methalox record and every XSX movement is authorized only by ML-DSA signatures on Methalox, so a broken lamp cannot forge a record, move XSX or change the Methalox ledger. What goes onto a lamp is a hash fingerprint of public record data, SHA-256 or SHA3-256 (256-bit output), not a signature over secret data. A quantum computer speeds up hash search by roughly a square root, so a 256-bit hash keeps about 128 bits of preimage resistance, a modest weakening. Where the lamp chain allows it, each stamp uses a fresh, single-use anchor address or key, so no public key is reused; this is not possible or not yet confirmed on every lamp. The 6-of-7 threshold means one broken lamp can neither block nor fake a seal or the scroll. **Readiness:** each lamp verifier sits behind an adapter with a versioned signature-scheme setting, so it can accept that chain's post-quantum signatures when the chain ships them, without changing Methalox records. As of Dec 13, 2026, none of the seven lamp chains is post-quantum as a whole: Algorand state proofs use Falcon and Algorand offers optional Falcon accounts; NEAR has opt-in ML-DSA-65 transaction keys; Bitcoin's BIP-360 is a draft; Ethereum, Hedera and the XRP Ledger have plans or test-network trials; IOTA's ledger uses classical signatures. Sources are listed in the specification (section 6.7). The lamp retirement and replacement rule is decided (Dec 13, 2026): records sealed before a retirement stay valid and are marked as having a retired lamp. Whether the scroll ceremony is re-dealt at 6-of-6 during a gap is still open.
 
