@@ -3,7 +3,7 @@ name = "methalox"
 version = "13.5.1"
 edition = "2021"
 description = "Methalox / XSX experimental hybrid Layer-1 research node (workspace layout of v13.5.1)"
-license = "Proprietary"
+license = "BUSL-1.1"
 publish = false
 rust-version = "1.87"
 

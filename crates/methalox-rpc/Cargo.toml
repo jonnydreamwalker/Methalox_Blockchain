@@ -2,6 +2,7 @@
 name = "methalox-rpc"
 version = "13.5.1"
 edition = "2021"
+license = "BUSL-1.1"
 publish = false
 description = "MethaloxChain JSON-RPC method table (moved from the v13.5.1 node, behavior unchanged)"
 

@@ -2,6 +2,7 @@
 name = "methalox-fuzz"
 version = "0.0.0"
 edition = "2021"
+license = "BUSL-1.1"
 publish = false
 
 [package.metadata]

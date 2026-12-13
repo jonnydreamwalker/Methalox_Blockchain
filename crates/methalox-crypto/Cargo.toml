@@ -3,7 +3,7 @@ name = "methalox-crypto"
 version = "13.5.1"
 edition = "2021"
 description = "Methalox cryptography: account keys, addresses, signing bytes, verification (ML-DSA-44 primary)"
-license = "Proprietary"
+license = "BUSL-1.1"
 publish = false
 rust-version = "1.87"
 

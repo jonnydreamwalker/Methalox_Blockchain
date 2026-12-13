@@ -3,7 +3,7 @@ name = "methalox-types"
 version = "13.5.1"
 edition = "2021"
 description = "Methalox wire types (Transaction, Block, SyncMessage, PublicSettlementAnchor)"
-license = "Proprietary"
+license = "BUSL-1.1"
 publish = false
 rust-version = "1.87"
 

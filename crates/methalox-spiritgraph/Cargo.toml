@@ -3,7 +3,7 @@ name = "methalox-spiritgraph"
 version = "0.1.0"
 edition = "2021"
 publish = false
-license = "Proprietary"
+license = "BUSL-1.1"
 description = "Spiritgraph: SPEC-002 sound and shape (integer only), sound and image carriers with Reed-Solomon, and the two-lock scroll files"
 
 [dependencies]

@@ -42,6 +42,27 @@ unknown-git = "deny"
 
 [licenses]
 version = 2
-private = { ignore = true }
+# Our own crates are publish = false and carry license = "BUSL-1.1" (see LICENSE). They are checked like any other
+# crate: the exception below allows BUSL-1.1 only for the crates named here, not for any dependency.
+private = { ignore = false }
 confidence-threshold = 0.8
 allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Unicode-DFS-2016", "Zlib", "CC0-1.0", "MPL-2.0", "0BSD", "BSL-1.0", "CDLA-Permissive-2.0", "MIT-0"]
+
+# MethaloxChain's own crates, licensed BUSL-1.1 by the owner (Jonathan B. Roberts, Dec 13, 2026).
+exceptions = [
+    { allow = ["BUSL-1.1"], crate = "methalox" },
+    { allow = ["BUSL-1.1"], crate = "methalox-cli" },
+    { allow = ["BUSL-1.1"], crate = "methalox-consensus" },
+    { allow = ["BUSL-1.1"], crate = "methalox-crypto" },
+    { allow = ["BUSL-1.1"], crate = "methalox-env" },
+    { allow = ["BUSL-1.1"], crate = "methalox-ledger" },
+    { allow = ["BUSL-1.1"], crate = "methalox-mempool" },
+    { allow = ["BUSL-1.1"], crate = "methalox-net" },
+    { allow = ["BUSL-1.1"], crate = "methalox-private" },
+    { allow = ["BUSL-1.1"], crate = "methalox-rpc" },
+    { allow = ["BUSL-1.1"], crate = "methalox-spiritgraph" },
+    { allow = ["BUSL-1.1"], crate = "methalox-store" },
+    { allow = ["BUSL-1.1"], crate = "methalox-types" },
+    { allow = ["BUSL-1.1"], crate = "xtask" },
+    { allow = ["BUSL-1.1"], crate = "methalox-fuzz" },
+]

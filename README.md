@@ -56,6 +56,16 @@ Needs a stable Rust toolchain (1.100.1 was used) and, for the fuzz step only, a 
 
 ## License
 
-The repository's license is not settled on this branch. `Cargo.toml` files say `Proprietary`, while `main` carries both
-`LICENSE-AGPL.md` and `LICENSE-APACHE.md`. Those files are kept here unchanged until the owner decides.
+MethaloxChain is licensed under the **Business Source License 1.1** (BUSL-1.1). See [`LICENSE`](LICENSE) for the full terms.
+Copyright (c) 2026 Jonathan B. Roberts. All rights reserved.
+
+In plain words:
+
+- You may read the code, review it, audit it for security, test it, research it, and run it on non-production test networks.
+- Any production use, including running a node or validator on a live network, or offering it as a service, needs a separate written agreement with the licensor, Jonathan B. Roberts.
+- Four years after each version is first publicly released, that version becomes available under the Apache License, Version 2.0.
+- BUSL-1.1 is not an open-source license during those four years.
+
+Third-party crates keep their own licenses; see [`NOTICE`](NOTICE).
+
 Experimental software, no real value. See `LEGAL_DISCLAIMER.md`.
