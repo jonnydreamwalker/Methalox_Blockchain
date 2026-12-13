@@ -2617,4 +2617,8 @@ pub fn load_private_domain_authority_for(domain_id: &str) -> Result<(String, MlD
     Ok((public_key, secret))
 }
 
+/// Golden vectors for the private-domain encodings (Phase 0 small item).
+#[cfg(test)]
+mod golden_vectors;
+
 // יְהֹוָה יִרְאֶה

@@ -246,3 +246,15 @@ checks verify_genesis, ProvenanceContext::verify_block and check_chain. 12 tests
 fingerprint failing, and the live v13 hash failing the check. Module only: nothing in consensus, the node or the wire types
 calls it, so v13 hashes, golden vectors and replay are unchanged. Sends nothing anywhere; no telemetry, no kill switch.
 Still open: the new chain id, the activation rule and wiring, a timestamp proof for the published fingerprint.
+
+### Phase 0 small items (Dec 13, 2026)
+- cargo xtask gate <phase> [--quick]: runs prove, then checks the phase's named tests from docs/PHASED_PLAN.md;
+  fails if prove fails, or if a named test is missing or ignored. Only Phase 0 is registered (its 7 BUILT tests;
+  ledger_props is a module and matches its tests). Other phases are refused until their tests exist. 2 xtask tests.
+- Private-domain golden vectors: crates/methalox-private/src/golden_vectors.rs and tests/golden/private_vectors.txt.
+  The recipient ML-KEM-768 key comes from a fixed TEST-ONLY seed, and the encapsulation message and nonce are fixed,
+  through kem_seal_payload_deterministic_for_test_vectors (test vectors only, never production). Pins the envelope
+  (kem ciphertext, nonce, AEAD ciphertext, bincode), request, payload, record, disclosure package, state blob, AAD,
+  amount commitment, signing-key rotation bytes, escrow receipt signing bytes and relay request. 2 tests plus an
+  ignored capture test. Captured from current v13.5.1 behaviour; existing v13 vectors unchanged.
+- v13.5.2 avx2 hotfix: still OPEN, not touched.

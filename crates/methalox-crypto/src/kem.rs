@@ -137,4 +137,40 @@ impl MlKemSecret {
     }
 }
 
+/// TEST VECTORS ONLY: like kem_seal_payload, but with the ML-KEM-768 encapsulation message and
+/// the XChaCha20 nonce given by the caller, so the envelope bytes are reproducible. Never use it
+/// in production: reusing (message, nonce) repeats key stream and breaks confidentiality.
+#[doc(hidden)]
+pub fn kem_seal_payload_deterministic_for_test_vectors(
+    recipient_public_key_hex: &str,
+    ctx: &KemPayloadContext<'_>,
+    plaintext: &[u8],
+    encapsulation_message: &[u8; 32],
+    nonce: &[u8; 24],
+) -> Result<KemSealed, String> {
+    let recipient_id = ctx.recipient_id;
+    let pk_bytes = hex::decode(recipient_public_key_hex)
+        .map_err(|_| format!("ML-KEM public key for {recipient_id} is not hex"))?;
+    let pk = EncapsulationKey::<MlKem768>::new_from_slice(&pk_bytes)
+        .map_err(|_| format!("invalid ML-KEM-768 public key for {recipient_id}"))?;
+    let (kem_ciphertext, shared) = pk.encapsulate_deterministic(encapsulation_message.into());
+    let key = private_kem_aead_key(shared.as_slice(), ctx)?;
+    let cipher = XChaCha20Poly1305::new_from_slice(&key)
+        .map_err(|_| "invalid derived XChaCha20 key".to_string())?;
+    let ciphertext = cipher
+        .encrypt(
+            XNonce::from_slice(nonce),
+            Payload {
+                msg: plaintext,
+                aad: ctx.aad,
+            },
+        )
+        .map_err(|_| "private payload encryption failed".to_string())?;
+    Ok(KemSealed {
+        kem_ciphertext: kem_ciphertext.as_slice().to_vec(),
+        nonce: nonce.to_vec(),
+        ciphertext,
+    })
+}
+
 // יְהֹוָה יִרְאֶה

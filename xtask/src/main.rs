@@ -1,5 +1,5 @@
 // בָּרוּךְ שֵׁם יֵשׁוּעַ הַמָּשִׁיחַ
-//! cargo xtask prove: runs every gate and prints PASS / FAIL / SKIPPED per step.
+//! cargo xtask prove and gate: run every check and prints PASS / FAIL / SKIPPED per step.
 //!
 //! Rules: a skipped step is never a pass. The overall verdict is PASS only when every step ran
 //! and passed. If no step could run at all, it prints "nothing was proven" and fails.
@@ -424,12 +424,143 @@ fn guardian_shard_fence() -> Step {
     }
 }
 
+/// Named tests of each phase gate, from docs/PHASED_PLAN.md. Only Phase 0 is registered: the later
+/// phases name tests that are not written yet, and their lists mix test names with descriptions.
+/// `ledger_props` is a test module, so it matches every test inside it.
+const PHASE_GATES: &[(&str, &[&str])] = &[(
+    "0",
+    &[
+        "deterministic_vectors_match_v13_5_1",
+        "replay_recorded_multinode_chain_from_block_0",
+        "replay_rejects_a_tampered_recorded_chain",
+        "rustcrypto_verifies_every_signature_on_the_recorded_chain",
+        "builtin_founder_key_has_the_owners_v13_address",
+        "rejects_cross_chain_replay",
+        "ledger_props",
+    ],
+)];
+
+/// Test paths from `cargo test --workspace --locked -- --list [--ignored]`.
+fn list_tests(ignored_only: bool) -> Result<Vec<String>, String> {
+    let mut args = vec!["test", "--workspace", "--locked", "--", "--list"];
+    if ignored_only {
+        args.push("--ignored");
+    }
+    let out = Command::new(cargo())
+        .args(&args)
+        .current_dir(workspace_root())
+        .output()
+        .map_err(|e| format!("could not start cargo test --list: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "cargo test --list failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.strip_suffix(": test"))
+        .map(|l| l.trim().to_string())
+        .collect())
+}
+
+/// A listed name matches a test path when it is the whole path, its last segment, or a module
+/// segment inside it.
+fn name_matches(path: &str, name: &str) -> bool {
+    path == name
+        || path.ends_with(&format!("::{name}"))
+        || path.starts_with(&format!("{name}::"))
+        || path.contains(&format!("::{name}::"))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum NamedTestState {
+    Present(usize),
+    Missing,
+    Ignored(Vec<String>),
+}
+
+fn named_test_state(name: &str, all: &[String], ignored: &[String]) -> NamedTestState {
+    let matching: Vec<&String> = all.iter().filter(|p| name_matches(p, name)).collect();
+    if matching.is_empty() {
+        return NamedTestState::Missing;
+    }
+    let ign: Vec<String> = matching
+        .iter()
+        .filter(|p| ignored.contains(p))
+        .map(|p| (*p).clone())
+        .collect();
+    if !ign.is_empty() {
+        return NamedTestState::Ignored(ign);
+    }
+    NamedTestState::Present(matching.len())
+}
+
+/// cargo xtask gate <phase> [--quick]: prove, then the phase's named tests. Fails if prove fails,
+/// or if a named test is missing or ignored. A skipped prove step is never a pass.
+fn gate(phase: &str, quick: bool) -> ExitCode {
+    let Some((_, names)) = PHASE_GATES.iter().find(|(p, _)| *p == phase) else {
+        eprintln!(
+            "gate: phase {phase:?} has no registered named-test list (registered: {})",
+            PHASE_GATES
+                .iter()
+                .map(|(p, _)| *p)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        return ExitCode::from(2);
+    };
+    println!(
+        "== gate phase {phase}: cargo xtask prove, then {} named tests",
+        names.len()
+    );
+    let prove_ok = prove(quick) == ExitCode::SUCCESS;
+
+    println!("\n== gate phase {phase}: named tests");
+    let mut named_ok = true;
+    match (list_tests(false), list_tests(true)) {
+        (Ok(all), Ok(ignored)) => {
+            for name in *names {
+                match named_test_state(name, &all, &ignored) {
+                    NamedTestState::Present(n) => println!("PASS    {name} ({n} test(s))"),
+                    NamedTestState::Missing => {
+                        println!("FAIL    {name} (missing)");
+                        named_ok = false;
+                    }
+                    NamedTestState::Ignored(which) => {
+                        println!("FAIL    {name} (ignored: {})", which.join(", "));
+                        named_ok = false;
+                    }
+                }
+            }
+        }
+        (a, b) => {
+            for e in [a.err(), b.err()].into_iter().flatten() {
+                println!("FAIL    could not list tests: {e}");
+            }
+            named_ok = false;
+        }
+    }
+    if prove_ok && named_ok {
+        println!("GATE {phase}: PASS");
+        ExitCode::SUCCESS
+    } else {
+        println!(
+            "GATE {phase}: FAIL (prove {}, named tests {})",
+            if prove_ok { "passed" } else { "failed" },
+            if named_ok { "passed" } else { "failed" }
+        );
+        ExitCode::FAILURE
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("prove") => prove(args.iter().any(|a| a == "--quick")),
+        Some("gate") if args.len() >= 2 => gate(&args[1], args.iter().any(|a| a == "--quick")),
         _ => {
-            eprintln!("usage: cargo xtask prove [--quick]");
+            eprintln!("usage: cargo xtask prove [--quick] | cargo xtask gate <phase> [--quick]");
             ExitCode::from(2)
         }
     }
@@ -492,6 +623,51 @@ fn b(sk: &mldsa44::SecretKey) {}
     #[test]
     fn fence_passes_on_this_workspace() {
         assert_eq!(secret_key_fence().outcome, Outcome::Pass);
+    }
+
+    #[test]
+    fn gate_named_test_matching_rules() {
+        let all: Vec<String> = [
+            "golden_vectors::deterministic_vectors_match_v13_5_1",
+            "ledger_props::supply_is_conserved_and_nonces_advance_by_one",
+            "ledger_props::fee_is_ten_bps_rounded_down_and_never_exceeds_amount",
+            "tests::mode_dual::rejects_cross_chain_replay",
+            "golden_vectors::capture",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let ignored = vec!["golden_vectors::capture".to_string()];
+        assert_eq!(
+            named_test_state("deterministic_vectors_match_v13_5_1", &all, &ignored),
+            NamedTestState::Present(1)
+        );
+        assert_eq!(
+            named_test_state("ledger_props", &all, &ignored),
+            NamedTestState::Present(2)
+        );
+        assert_eq!(
+            named_test_state("rejects_cross_chain_replay", &all, &ignored),
+            NamedTestState::Present(1)
+        );
+        assert_eq!(
+            named_test_state("not_written_yet", &all, &ignored),
+            NamedTestState::Missing
+        );
+        assert_eq!(
+            named_test_state("capture", &all, &ignored),
+            NamedTestState::Ignored(vec!["golden_vectors::capture".to_string()])
+        );
+        // a prefix of a name is not a match
+        assert!(!name_matches("ledger_props_extra::x", "ledger_props"));
+        assert!(!name_matches("a::ledger_props_extra", "ledger_props"));
+    }
+
+    #[test]
+    fn gate_phase_zero_lists_the_plan_tests() {
+        let (_, names) = PHASE_GATES.iter().find(|(p, _)| *p == "0").unwrap();
+        assert_eq!(names.len(), 7);
+        assert!(names.contains(&"ledger_props"));
     }
 }
 
