@@ -1,0 +1,27 @@
+NOTICE: third-party software used by MethaloxChain
+
+Copyright (c) 2026 Jonathan B. Roberts. All rights reserved.
+MethaloxChain is licensed under the Business Source License 1.1 (see LICENSE).
+
+MethaloxChain uses third-party Rust crates. Each of those crates keeps its own license; this file does not change
+them. The crates below are under licenses that ask for their copyright notice and license text to be kept when the
+software is redistributed, including in binary form. Their license texts are included with each crate's source
+package on crates.io and in the local Cargo registry.
+
+BSD-3-Clause
+  curve25519-dalek
+  ed25519-dalek
+  x25519-dalek
+  subtle
+  if-addrs
+
+ISC
+  ring
+  untrusted
+
+BSD-2-Clause
+  zerocopy
+  zerocopy-derive
+
+Most other dependencies are under MIT or Apache-2.0 (some offer a choice that includes BSD, Zlib, ISC, Unicode-3.0
+or CC0-1.0 terms). Run `cargo deny list` or look in Cargo.lock for the full list of dependencies and their versions.

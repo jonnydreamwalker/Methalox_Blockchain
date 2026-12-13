@@ -115,3 +115,7 @@ JSON number array). Private (token-gated): `private_domain_*`.
 - `CHANGELOG.md` — 13.5.0 → 13.5.1 (and earlier)
 - `TEST_REPORT.md` — real build / unit / multi-node / throughput results
 - `DEPLOYMENT_GUIDE.md` — running a node and creating accounts
+
+## License
+
+MethaloxChain is licensed under the Business Source License 1.1 (BUSL-1.1); see [LICENSE](LICENSE). Copyright (c) 2026 Jonathan B. Roberts. All rights reserved. Reading, review, security auditing, testing, research and non-production test networks are allowed; any production use, including running a node or validator on a live network or offering it as a service, needs a separate written agreement with the licensor. Four years after each version is first publicly released, that version becomes available under the Apache License, Version 2.0. Third-party crates keep their own licenses; see [NOTICE](NOTICE).
