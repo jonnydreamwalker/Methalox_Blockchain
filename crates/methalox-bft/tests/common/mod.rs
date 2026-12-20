@@ -1,6 +1,7 @@
 // בָּרוּךְ שֵׁם יֵשׁוּעַ הַמָּשִׁיחַ
-//! Shared TEST-ONLY harness: an in-process validator network over the engine-neutral interface,
-//! a test-only mock second engine, and helpers. All keys are TEST-ONLY, generated at run time
+//! Shared TEST-ONLY harness: an in-process validator network over the engine-neutral interface
+//! (real Malachite and real Commonware adapters) and helpers. All keys are TEST-ONLY, generated
+//! at run time
 //! and never written anywhere (the write-ahead logs live in a temp directory and hold only
 //! public votes and signatures).
 #![allow(dead_code)]
@@ -10,9 +11,8 @@ use std::collections::{BTreeMap, BinaryHeap, HashMap};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use methalox_bft::certificate::CommitSignature;
 use methalox_bft::evidence::Misbehavior;
-use methalox_bft::signer::{MlDsaValidatorSigner, Signer};
+use methalox_bft::signer::{MlDsaValidatorSigner, SignMode, Signer};
 use methalox_bft::switch::*;
 use methalox_bft::wal::VoteWal;
 use methalox_bft::*;
@@ -106,212 +106,37 @@ impl EngineHost for TestHost {
         }
         Some(sig)
     }
+    fn sign_vote_deterministic(&mut self, vote: &Vote) -> Option<Vec<u8>> {
+        let sig =
+            match self
+                .wal
+                .sign_vote_mode(&self.domain, &self.signer, vote, SignMode::Deterministic)
+            {
+                Ok(s) => s,
+                Err(_) => {
+                    self.refused += 1;
+                    return None;
+                }
+            };
+        if self.behavior == Behavior::Equivocator {
+            let mut other = vote.clone();
+            other.block = match other.block {
+                None => Some(BlockId([0xEE; 32])),
+                Some(_) => None,
+            };
+            // Byzantine on purpose: bypasses the write-ahead log.
+            let s = self
+                .signer
+                .sign_deterministic(&other.signing_bytes(&self.domain));
+            self.conflicting.push(SignedVote {
+                vote: other,
+                signature: s,
+            });
+        }
+        Some(sig)
+    }
     fn sign_proposal(&mut self, header: &ProposalHeader) -> Option<Vec<u8>> {
         Some(self.signer.sign(&header.signing_bytes(&self.domain)))
-    }
-}
-
-// ------------------------------------------------------------------ TEST-ONLY mock engine
-
-/// TEST-ONLY second engine: one round per height, fixed proposer, commit on precommits from
-/// more than 2/3 of stake. It has no rounds or timeouts, so it is not fault tolerant; it exists
-/// to exercise the switch path end to end through the same interface a real engine uses.
-pub struct MockEngine {
-    domain: Domain,
-    own: ValidatorId,
-    set: Option<ValidatorSet>,
-    height: Option<Height>,
-    proposal: Option<SignedProposal>,
-    precommits: BTreeMap<BlockId, BTreeMap<ValidatorId, Vec<u8>>>,
-    committed: bool,
-    pending: Vec<EngineMessage>,
-    halted: bool,
-}
-
-const MOCK: EngineId = EngineId::TEST_MOCK;
-
-impl MockEngine {
-    pub fn new(domain: Domain, own: ValidatorId) -> Self {
-        MockEngine {
-            domain,
-            own,
-            set: None,
-            height: None,
-            proposal: None,
-            precommits: BTreeMap::new(),
-            committed: false,
-            pending: vec![],
-            halted: false,
-        }
-    }
-
-    fn try_commit(&mut self) -> Vec<EngineOutput> {
-        let (Some(set), Some(p)) = (self.set.as_ref(), self.proposal.as_ref()) else {
-            return vec![];
-        };
-        if self.committed {
-            return vec![];
-        }
-        let Some(sigs) = self.precommits.get(&p.header.block) else {
-            return vec![];
-        };
-        let power: u64 = sigs
-            .keys()
-            .filter_map(|id| set.get(id))
-            .map(|v| v.power)
-            .sum();
-        if !set.is_quorum(power) {
-            return vec![];
-        }
-        self.committed = true;
-        let certificate = CommitCertificate {
-            engine: MOCK,
-            height: p.header.height,
-            round: Round(0),
-            block: p.header.block,
-            signatures: sigs
-                .iter()
-                .map(|(k, s)| CommitSignature {
-                    validator: *k,
-                    signature: s.clone(),
-                })
-                .collect(),
-        };
-        vec![EngineOutput::Committed(FinalizedBlock {
-            height: p.header.height,
-            block: p.header.block,
-            payload: p.payload.clone(),
-            certificate,
-        })]
-    }
-
-    fn handle(&mut self, host: &mut dyn EngineHost, msg: &EngineMessage) -> Vec<EngineOutput> {
-        let (Some(h), Some(set)) = (self.height, self.set.clone()) else {
-            return vec![];
-        };
-        let mut out = vec![];
-        if let Some(sp) = msg.payload::<SignedProposal>(MOCK) {
-            if sp.header.height > h {
-                self.pending.push(msg.clone());
-                return out;
-            }
-            if sp.header.height < h || self.proposal.is_some() || !sp.verify(&self.domain, &set) {
-                return out;
-            }
-            let expected = set.validators()[(h.0 % set.len() as u64) as usize].id;
-            if sp.header.proposer != expected {
-                return out;
-            }
-            self.proposal = Some(sp.clone());
-            if host.validate_block(h, &sp.payload) {
-                let vote = Vote {
-                    engine: MOCK,
-                    kind: VoteKind::Precommit,
-                    height: h,
-                    round: Round(0),
-                    block: Some(sp.header.block),
-                    validator: self.own,
-                };
-                if let Some(sig) = host.sign_vote(&vote) {
-                    self.precommits
-                        .entry(sp.header.block)
-                        .or_default()
-                        .insert(self.own, sig.clone());
-                    out.push(EngineOutput::Broadcast(EngineMessage::new(
-                        MOCK,
-                        SignedVote {
-                            vote,
-                            signature: sig,
-                        },
-                    )));
-                }
-            }
-            out.extend(self.try_commit());
-        } else if let Some(sv) = msg.payload::<SignedVote>(MOCK) {
-            if sv.vote.height > h {
-                self.pending.push(msg.clone());
-                return out;
-            }
-            if sv.vote.height == h
-                && sv.vote.engine == MOCK
-                && sv.vote.kind == VoteKind::Precommit
-                && sv.verify(&self.domain, &set)
-            {
-                if let Some(b) = sv.vote.block {
-                    self.precommits
-                        .entry(b)
-                        .or_default()
-                        .insert(sv.vote.validator, sv.signature.clone());
-                }
-                out.extend(self.try_commit());
-            }
-        }
-        out
-    }
-}
-
-impl ConsensusEngine for MockEngine {
-    fn engine_id(&self) -> EngineId {
-        MOCK
-    }
-    fn start_height(&mut self, host: &mut dyn EngineHost, start: HeightStart) -> Vec<EngineOutput> {
-        if self.halted {
-            return vec![];
-        }
-        let h = start.height;
-        self.height = Some(h);
-        self.proposal = None;
-        self.precommits.clear();
-        self.committed = false;
-        let set = start.validators.clone();
-        self.set = Some(start.validators);
-        let mut out = vec![];
-        if set.validators()[(h.0 % set.len() as u64) as usize].id == self.own {
-            let payload = host.build_block(h, Round(0));
-            let header = ProposalHeader {
-                engine: MOCK,
-                height: h,
-                round: Round(0),
-                block: BlockId::of(h, &payload),
-                pol_round: None,
-                proposer: self.own,
-            };
-            if let Some(signature) = host.sign_proposal(&header) {
-                let msg = EngineMessage::new(
-                    MOCK,
-                    SignedProposal {
-                        header,
-                        signature,
-                        payload,
-                    },
-                );
-                out.push(EngineOutput::Broadcast(msg.clone()));
-                out.extend(self.handle(host, &msg));
-            }
-        }
-        for m in std::mem::take(&mut self.pending) {
-            out.extend(self.handle(host, &m));
-        }
-        out
-    }
-    fn on_message(&mut self, host: &mut dyn EngineHost, msg: &EngineMessage) -> Vec<EngineOutput> {
-        if self.halted {
-            return vec![];
-        }
-        self.handle(host, msg)
-    }
-    fn on_timer(&mut self, _host: &mut dyn EngineHost, _token: TimerToken) -> Vec<EngineOutput> {
-        vec![]
-    }
-    fn current_height(&self) -> Option<Height> {
-        if self.halted {
-            None
-        } else {
-            self.height
-        }
-    }
-    fn halt(&mut self) {
-        self.halted = true;
     }
 }
 
@@ -329,10 +154,18 @@ pub fn fast_malachite(domain: Domain) -> MalachiteConfig {
     }
 }
 
+pub fn fast_commonware() -> CommonwareConfig {
+    CommonwareConfig {
+        leader_timeout: Duration::from_millis(500),
+        nullify_retry: Duration::from_millis(1000),
+        epoch: 1,
+    }
+}
+
 pub fn make_engine(engine: EngineId, own: ValidatorId) -> Box<dyn ConsensusEngine> {
     match engine {
         EngineId::MALACHITE => Box::new(MalachiteEngine::new(fast_malachite(domain()), own)),
-        EngineId::TEST_MOCK => Box::new(MockEngine::new(domain(), own)),
+        EngineId::COMMONWARE => Box::new(CommonwareEngine::new(domain(), own, fast_commonware())),
         other => panic!("no engine {other} in tests"),
     }
 }
@@ -425,12 +258,24 @@ pub struct Net {
 
 impl Net {
     pub fn new(behaviors: &[Behavior], rules: SwitchRules, tag: &str) -> Net {
+        let powers = vec![1u64; behaviors.len()];
+        Self::new_weighted(behaviors, &powers, rules, tag)
+    }
+
+    pub fn new_weighted(
+        behaviors: &[Behavior],
+        powers: &[u64],
+        rules: SwitchRules,
+        tag: &str,
+    ) -> Net {
+        assert_eq!(behaviors.len(), powers.len());
         let dir = temp_dir(tag);
         let signers: Vec<MlDsaValidatorSigner> = behaviors.iter().map(|_| test_signer()).collect();
         let set = ValidatorSet::new(
             signers
                 .iter()
-                .map(|s| Validator::new(s.public_key().to_vec(), 1))
+                .zip(powers)
+                .map(|(s, &p)| Validator::new(s.public_key().to_vec(), p))
                 .collect(),
         )
         .unwrap();

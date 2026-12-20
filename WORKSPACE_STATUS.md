@@ -289,3 +289,28 @@ BUILT means code that builds plus a passing named test. Nothing below is wired i
   consensus or node dependency. Guardian shard fence: 1 guardian crate, 0 violations.
 - Tests (8, all pass): hound_detects_double_vote_and_files_verified_evidence, hound_detects_nullify_plus_finalize_in_one_view, identical_resigned_vote_is_not_flagged, forged_or_malformed_votes_are_ignored, wallet_movement_alert_during_jail_freeze_and_unbonding_lock, suspected_link_is_review_only_with_reason_and_confidence, hound_has_no_path_to_mutate_ledger_or_penalties, watching_never_changes_the_stake_account.
 - DESIGNED only: dossier, Challenge Protocol, submitting evidence on chain, dedicated no-signing-path fence.
+
+## Phase 1 BFT finality — Commonware backup engine & real switch tests (Dec 19, 2026)
+BUILT in crates/methalox-bft (still NOT wired into methalox-consensus or methalox-node; chain id and activation height OPEN):
+- Stake-weighted Commonware Simplex 2026.11.0 adapter (crates/methalox-bft/src/commonware.rs, private module, no Commonware
+  types in public API):
+  - MlDsaStakeScheme (attributable Commonware certificate::Scheme + Verifier) over engine-neutral Methalox Vote::signing_bytes
+    with exact integer ValidatorSet::is_quorum(signed_power) (>2/3 of total stake) and deterministic ML-DSA-44 signing
+    (mldsa44::sign_deterministic via SharedSigner + VoteWal, identical re-sign returns stored bytes).
+  - StakeQuorumTracker enforcing exact stake quorums on Notarize / Nullify / Finalize votes, detecting Equivocation and
+    NullifyAndFinalize misbehavior, and wrapping Commonware Simplex's p2p vote/cert channels so uneven-stake sets never
+    panic on a low-stake 2f+1 count subset and never stall on a high-stake minority-count subset.
+  - Both modes implemented: CommonwareEngine (ConsensusEngine, step-driven) and CommonwareHostedEngine (HostedEngine,
+    engine-hosted async mode, plus run_hosted_simulation driving real async commonware_consensus::simplex::Engine).
+- Real Malachite <-> Commonware end-to-end switch tests in tests/switch.rs (test-only MockEngine removed):
+  - switch_malachite_to_commonware_and_back_end_to_end_with_a_crash (600 s stall -> Commonware, node 3 crash & restart
+    from disk, 3600 s cooldown enforced, planned return to Malachite, no conflicting commits).
+  - end_to_end_backup_stall_bypasses_3600s_cooldown (Commonware stalls inside the 3600 s cooldown -> switches back after 600 s).
+  - switch_certificate_respects_uneven_stakes ([60,20,10,10]: 40% rejected, 80% accepted).
+- Commonware tests in tests/commonware.rs (7 tests, all passing): hosted async Simplex equal stakes (50 ms link, avg sim
+  latency ~124 ms, 3-signer cert 7,369 B), hosted async Simplex uneven stakes [60,20,10,10] (80% 2-node finalizes with
+  2-signer cert 4,929 B; 40% 3-node halts safely with 0 commits), step-driven uneven stakes, invalid block rejection,
+  equivocation + nullify/finalize evidence with 85/15 slash split, and deterministic WAL re-sign + HostedEngine lifecycle.
+- Remaining before Phase 1 complete: wiring methalox-bft into methalox-consensus / methalox-node,
+  finalized_block_is_never_reorganised, validator-set changes, sync, network codec, stake-weighted proposer selection,
+  Malachite lock replay, mixed-version activation. OPEN: slashed fraction, unjail rule, chain id, activation height.

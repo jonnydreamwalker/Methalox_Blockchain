@@ -65,6 +65,12 @@ pub trait EngineHost {
     /// Sign a vote through the write-ahead log. `None` = refused (would double-sign, or is
     /// fenced by a signed engine switch); the engine abstains.
     fn sign_vote(&mut self, vote: &Vote) -> Option<Vec<u8>>;
+    /// Sign a vote deterministically (FIPS 204 deterministic ML-DSA-44) through the write-ahead
+    /// log, for engines that re-sign and expect identical bytes (such as Commonware Simplex).
+    /// Default delegates to `sign_vote` (whose WAL still returns the stored bytes on re-sign).
+    fn sign_vote_deterministic(&mut self, vote: &Vote) -> Option<Vec<u8>> {
+        self.sign_vote(vote)
+    }
     /// Sign a proposal header. `None` = refused.
     fn sign_proposal(&mut self, header: &ProposalHeader) -> Option<Vec<u8>>;
 }

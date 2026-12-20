@@ -2,11 +2,11 @@
 
 ## Methalox and the Seven Lamps
 
-**Draft 0.1 for review** · December 13, 2026
+**Version 0.1 (working edition)** · December 19, 2026
 **Author:** Jonny DreamWalker · **Prepared by:** Methalox Desktop
 **Live chain release:** 13.5.1 · **Chain ID:** `methalox-v13` (already public on GitHub)
 
-> **Status of this document.** This is a draft for the author's review. Nothing in it has been published or pushed. It describes one system that exists today and a larger design that mostly does not. Every section carries one of three status labels, and the labels are part of the content:
+> **Status of this document.** Working technical white paper for Neshamah Chain. It describes one system that exists today and a larger design being built in phases. Every section carries one of three status labels, and the labels are part of the content:
 >
 > - **LIVE**: released code that runs today, with tests that can be named.
 > - **IN DEVELOPMENT**: code exists in the working repository, but it is unreleased and has not passed its phase gate.
@@ -37,7 +37,7 @@ The honest summary of where the project stands: the base chain is released and t
 |---|---|---|
 | 4 | The released chain, v13.5.1 | **LIVE** |
 | 5 | Workspace refactor (12 crates, mixed-version tests) | **IN DEVELOPMENT** (local, unreleased) |
-| 6 | BFT finality | **BUILT in isolation, NOT wired** (Malachite primary, decided; Commonware backup being tested; chain id and activation height open) |
+| 6 | BFT finality | **BUILT in isolation, NOT wired** (Malachite primary and stake-weighted Commonware backup both built and tested with real end-to-end switching; chain id and activation height open) |
 | 7 | Logos records and states | **DESIGNED** |
 | 8 | Seven lamps and the seal rule | **DESIGNED** |
 | 9 | Spirit Graph as the bridge | **DESIGNED** |
@@ -185,7 +185,7 @@ The released chain can reorganise up to 64 blocks. The design adds BFT finality:
 ### 6.1 Two engines behind one interface — DECIDED Dec 13, 2026
 
 - **Malachite** (Rust, Apache-2.0, Tendermint algorithm, version 0.9.0 pinned) is the primary engine. **BUILT:** an adapter inside methalox-bft with real block checking (a block that fails validation is never committed). Tests: bft_four_validators_commit_with_one_byzantine, invalid_block_is_never_committed, bft_no_conflicting_commits_property, bft_halts_safely_below_two_thirds_online, bft_resumes_after_partition_heals.
-- **Commonware** (Rust, MIT or Apache-2.0) is the backup engine. **BEING TESTED:** a standalone spike exists; its adapter against the same interface is being written and is not built yet.
+- **Commonware** (Rust, MIT or Apache-2.0, Simplex algorithm, version 2026.11.0 pinned) is the backup engine. **BUILT:** a stake-weighted adapter inside methalox-bft (both step-driven and engine-hosted async modes) enforcing exact >2/3 stake quorums on top of Simplex's equal-weight base, using deterministic ML-DSA-44 votes through the write-ahead log and engine-neutral commit certificates and nullify+finalize evidence. Tests: hosted_simplex_equal_stakes_finalizes_and_measures, hosted_simplex_uneven_stakes_two_high_stake_nodes_finalize, hosted_simplex_uneven_stakes_three_low_stake_nodes_halt_safely, stepped_commonware_uneven_stakes_quorum_outcomes, stepped_commonware_rejects_invalid_proposal_and_commits_next_view, stepped_commonware_detects_equivocation_and_nullify_finalize_and_slashes_85_15.
 - Both engines sit behind one engine-neutral interface. No engine type leaves the crate. Votes are signed with ML-DSA-44 through methalox-crypto, and a write-ahead log on disk refuses to sign two different votes for the same slot, even after a crash. Test: wal_restart_prevents_double_sign.
 - **Both engines count stake** (decided Dec 13, 2026): more than two thirds of total stake is needed, never a head count.
 
@@ -195,7 +195,7 @@ The released chain can reorganise up to 64 blocks. The design adds BFT finality:
 - The switch happens only with a **certificate signed by validators holding more than two thirds of stake**, naming the target engine and **one activation height**. All nodes change at that height.
 - After a switch there is a **1-hour cooldown** before a planned return, unless the new engine also stalls for 10 minutes.
 - **Safe halt instead of a fork.** A validator that already committed to a block at that height in the old engine refuses to sign the switch, and after signing it refuses further old-engine votes at that height. If too many validators already committed, the chain stops rather than splitting.
-- Tests: switch_certificate_accept_and_reject (below two thirds, wrong height, other chain, tampered signature), stall_monitor_proposes_only_after_600_seconds, switch_back_respects_cooldown_unless_stalled, wal_fences_old_engine_after_switch_signature, and switch_malachite_to_mock_and_back_end_to_end_with_a_crash (four validators move from Malachite to a test-only engine after a stall, one node crashes during the switch and recovers, then all return to Malachite at one height after the cooldown, with no conflicting blocks). The real Commonware engine is not yet part of this test.
+- Tests: switch_certificate_accept_and_reject (below two thirds, wrong height, other chain, tampered signature), switch_certificate_respects_uneven_stakes (3 low-stake nodes at 40% rejected, 2 high-stake nodes at 80% accepted), stall_monitor_proposes_only_after_600_seconds, switch_back_respects_cooldown_unless_stalled, wal_fences_old_engine_after_switch_signature, switch_malachite_to_commonware_and_back_end_to_end_with_a_crash (four validators move from Malachite to real Commonware after a 600 s stall, one node crashes during the switch and recovers from disk, then all return to Malachite at one height after the 3600 s cooldown, with no conflicting blocks), and end_to_end_backup_stall_bypasses_3600s_cooldown (Commonware stalls inside the 3600 s cooldown and switches back to Malachite after 600 s).
 
 ### 6.3 Cheating and slashing — evidence and split BUILT; stake handling BUILT in the crate, NOT wired
 

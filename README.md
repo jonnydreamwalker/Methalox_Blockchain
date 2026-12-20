@@ -14,7 +14,7 @@ branch and is merged to `main` only after review.
 
 | File | What it is |
 |---|---|
-| [`docs/WHITE_PAPER_DRAFT.md`](docs/WHITE_PAPER_DRAFT.md) | White paper draft. Marks what is LIVE (v13.5.1), what is IN DEVELOPMENT, and what is only DESIGNED. A draft, not published. |
+| [`docs/WHITE_PAPER.md`](docs/WHITE_PAPER.md) | Neshamah Chain white paper. Marks what is LIVE (v13.5.1), what is IN DEVELOPMENT, and what is only DESIGNED. |
 | [`docs/ARCHITECTURE_AND_SECURITY_SPEC.md`](docs/ARCHITECTURE_AND_SECURITY_SPEC.md) | Architecture and security specification, with decisions labelled DECIDED, PROPOSED or OPEN. |
 | [`docs/PHASED_PLAN.md`](docs/PHASED_PLAN.md) | Phased plan with a pass/fail gate for each phase. |
 | [`WORKSPACE_STATUS.md`](WORKSPACE_STATUS.md) | What is built, what is not, the last test results and the security-advisory table. |

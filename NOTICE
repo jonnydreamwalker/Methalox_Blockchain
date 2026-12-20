@@ -35,5 +35,14 @@ Apache-2.0 (notice reproduced)
   Licensed under the Apache License, Version 2.0; you may not use these files except in compliance
   with the License. Distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND.
 
+MIT OR Apache-2.0 (notice reproduced)
+  Commonware: commonware-actor, commonware-codec, commonware-consensus, commonware-cryptography,
+  commonware-p2p, commonware-parallel, commonware-runtime, commonware-utils and their commonware-*
+  dependencies, version 2026.11.0, used unmodified as dependencies of crates/methalox-bft.
+  https://github.com/commonwarexyz/monorepo
+  Copyright (c) Commonware, Inc.
+  Dual-licensed under the MIT License or the Apache License, Version 2.0, at your option.
+  Distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND.
+
 Most other dependencies are under MIT or Apache-2.0 (some offer a choice that includes BSD, Zlib, ISC, Unicode-3.0
 or CC0-1.0 terms). Run `cargo deny list` or look in Cargo.lock for the full list of dependencies and their versions.

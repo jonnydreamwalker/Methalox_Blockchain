@@ -2,11 +2,11 @@
 name = "methalox-bft"
 version = "13.5.1"
 edition = "2021"
-description = "BFT finality for Methalox: an engine-neutral consensus interface, the Malachite adapter, vote write-ahead log, commit certificates, equivocation evidence and slashing split, and the engine switch (not wired into the node yet)"
+description = "BFT finality for Methalox: an engine-neutral consensus interface, the Malachite and Commonware adapters, vote write-ahead log, commit certificates, equivocation evidence and slashing split, and the engine switch (not wired into the node yet)"
 license = "BUSL-1.1"
 publish = false
-# Malachite 0.9 needs Rust 1.88.
-rust-version = "1.88"
+# Commonware 2026.11.0 needs Rust 1.95 (Malachite 0.9 needs 1.88).
+rust-version = "1.95"
 
 [dependencies]
 methalox-crypto = { path = "../methalox-crypto" }
@@ -17,6 +17,18 @@ hex = "0.4"
 malachitebft-core-consensus = { package = "arc-malachitebft-core-consensus", version = "=0.9.0", default-features = false }
 malachitebft-core-types = { package = "arc-malachitebft-core-types", version = "=0.9.0", default-features = false }
 malachitebft-core-votekeeper = { package = "arc-malachitebft-core-votekeeper", version = "=0.9.0", default-features = false }
+# Backup BFT engine (DECIDED, founder, Dec 13 2026). Pinned exactly. MIT OR Apache-2.0.
+# Only src/commonware.rs may name these crates; no Commonware type is public.
+commonware-actor = "=2026.11.0"
+commonware-codec = "=2026.11.0"
+commonware-consensus = "=2026.11.0"
+commonware-cryptography = "=2026.11.0"
+commonware-p2p = "=2026.11.0"
+commonware-parallel = "=2026.11.0"
+commonware-runtime = "=2026.11.0"
+commonware-utils = "=2026.11.0"
+bytes = "1"
+rand_core = { version = "0.10", default-features = false }
 
 [dev-dependencies]
 proptest = "1"
