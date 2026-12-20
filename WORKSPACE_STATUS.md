@@ -277,3 +277,15 @@ BUILT means code that builds plus a passing named test. Nothing below is wired i
 - NOT done: Commonware adapter (other worker; being tested), consensus/node wiring, finalized_block_is_never_reorganised,
   validator-set changes, sync, network codec, stake-weighted proposer selection (round robin now), Malachite lock replay,
   mixed-version activation. OPEN: slashed fraction, unjail rule, chain id, activation height.
+
+## Guardian cheater hound: crates/methalox-guardian (Dec 19, 2026)
+- BUILT as a library, NOT wired into consensus, the node or any wallet. New crate; no Guardian crate existed before.
+- Hunt: engine-neutral SignedVote streams from any engine; double votes and Simplex nullify plus finalize in one view;
+  identical re-signed votes (hedged or deterministic) are never flagged; bad signatures and malformed votes are ignored.
+- File: methalox-bft Misbehavior objects that pass methalox-bft verification, tagged with the reporter address (15% share).
+- Watch: offender's known wallets (stake, reward, withdrawal); alerts on fund movement during jail, freeze or the 21-day lock.
+- Flag: suspected linked wallets for human review only, with reason and confidence label (thresholds PROPOSED).
+- Advice only, structurally: Advisory outputs; depends only on methalox-bft (methalox-crypto in tests); no ledger, store,
+  consensus or node dependency. Guardian shard fence: 1 guardian crate, 0 violations.
+- Tests (8, all pass): hound_detects_double_vote_and_files_verified_evidence, hound_detects_nullify_plus_finalize_in_one_view, identical_resigned_vote_is_not_flagged, forged_or_malformed_votes_are_ignored, wallet_movement_alert_during_jail_freeze_and_unbonding_lock, suspected_link_is_review_only_with_reason_and_confidence, hound_has_no_path_to_mutate_ledger_or_penalties, watching_never_changes_the_stake_account.
+- DESIGNED only: dossier, Challenge Protocol, submitting evidence on chain, dedicated no-signing-path fence.

@@ -1,0 +1,16 @@
+[package]
+name = "methalox-guardian"
+version = "13.5.1"
+edition = "2021"
+description = "Methalox Guardian: the cheater hound. Watches engine-neutral vote streams for double votes, files methalox-bft evidence, watches an offender's known wallets, flags suspected links for human review. Advice only; never moves funds (not wired into consensus or the node)"
+license = "BUSL-1.1"
+publish = false
+rust-version = "1.88"
+
+[dependencies]
+# Verification-only use of methalox-bft (vote and evidence types). No scroll feature, no
+# methalox-spiritgraph, no methalox-ledger: the prove guardian shard fence checks the first two.
+methalox-bft = { path = "../methalox-bft" }
+
+[dev-dependencies]
+methalox-crypto = { path = "../methalox-crypto" }
