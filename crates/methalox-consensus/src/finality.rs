@@ -1359,9 +1359,10 @@ mod tests {
             assert!(chain.apply_incoming_block(b.clone()));
             parent = b;
         }
-        // Competing blocks arrive and sit in the side store before anything is finalized, but the
-        // fork is not yet longer than the canonical chain, so no reorg happens.
-        let fork = build_fork_blocks(&chain.store.blocks[0], &vals[0..1], 4, 50, 0);
+        // Competing blocks arrive and sit in the side store before anything is finalized. The fork
+        // is shorter than the canonical chain, so no reorg happens. (An equal-length fork would be
+        // adopted whenever its tip hash is lower, which made this test fail about half the time.)
+        let fork = build_fork_blocks(&chain.store.blocks[0], &vals[0..1], 3, 50, 0);
         for b in &fork {
             chain.consider_side_block(b.clone());
         }

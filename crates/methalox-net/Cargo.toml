@@ -9,6 +9,8 @@ description = "MethaloxChain libp2p networking (moved from the v13.5.1 node, beh
 [dependencies]
 methalox-types = { path = "../methalox-types" }
 methalox-consensus = { path = "../methalox-consensus" }
+methalox-bft = { path = "../methalox-bft" }
+sha2 = "0.10"
 libp2p = { version = "0.57", features = ["tcp", "tokio", "noise", "yamux", "gossipsub", "mdns", "ping", "identify", "macros", "request-response", "cbor"] }
 tokio = { version = "1", features = ["full"] }
 bincode = "1.3"

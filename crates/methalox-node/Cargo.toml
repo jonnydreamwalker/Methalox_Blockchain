@@ -13,6 +13,7 @@ methalox-crypto = { path = "../methalox-crypto" }
 methalox-ledger = { path = "../methalox-ledger" }
 methalox-store = { path = "../methalox-store" }
 methalox-consensus = { path = "../methalox-consensus" }
+methalox-bft = { path = "../methalox-bft" }
 methalox-net = { path = "../methalox-net" }
 methalox-private = { path = "../methalox-private" }
 methalox-rpc = { path = "../methalox-rpc" }

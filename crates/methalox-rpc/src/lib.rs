@@ -74,6 +74,21 @@ pub fn build_rpc_module(
         }
     });
 
+    // Read-only BFT finality view (Phase 1). Existing methods and their fields are unchanged.
+    let c = rpc_chain.clone();
+    let _ = module.register_async_method("get_finality", move |_params, _ctx, _ext| {
+        let c = c.clone();
+        async move {
+            let g = lock_chain(&c);
+            let checkpoint = g.finalized_checkpoint();
+            Ok::<serde_json::Value, ErrorObjectOwned>(serde_json::json!({
+                "configured": g.finality.is_configured(),
+                "finalized_height": checkpoint.map(|cp| cp.height),
+                "finalized_hash": checkpoint.map(|cp| cp.block_hash.clone()),
+            }))
+        }
+    });
+
     let c = rpc_chain.clone();
     let _ = module.register_async_method("get_height", move |_params, _ctx, _ext| {
         let c = c.clone();

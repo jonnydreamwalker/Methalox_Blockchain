@@ -939,4 +939,138 @@ impl ConsensusEngine for MalachiteEngine {
         self.state = None;
     }
 }
+
+/// Wire form of the private liveness messages (polka and round certificates).
+pub(crate) fn encode_extra(msg: &EngineMessage, out: &mut Vec<u8>) -> Option<()> {
+    use crate::wire::{KIND_MALACHITE_POLKA, KIND_MALACHITE_ROUND};
+    match msg.payload::<Extra>(ENGINE)? {
+        Extra::Polka(c) => {
+            out.push(KIND_MALACHITE_POLKA);
+            out.extend_from_slice(&c.height.0.to_be_bytes());
+            put_round(c.round, out);
+            out.extend_from_slice(&c.value_id.0);
+            out.extend_from_slice(&(c.polka_signatures.len() as u16).to_be_bytes());
+            for s in &c.polka_signatures {
+                out.extend_from_slice(&s.address.0);
+                out.extend_from_slice(&s.signature.0);
+            }
+        }
+        Extra::Round(c) => {
+            out.push(KIND_MALACHITE_ROUND);
+            out.extend_from_slice(&c.height.0.to_be_bytes());
+            put_round(c.round, out);
+            out.push(match c.cert_type {
+                RoundCertificateType::Skip => 1,
+                RoundCertificateType::Precommit => 2,
+            });
+            out.extend_from_slice(&(c.round_signatures.len() as u16).to_be_bytes());
+            for s in &c.round_signatures {
+                out.push(match s.vote_type {
+                    VoteType::Prevote => 1,
+                    VoteType::Precommit => 2,
+                });
+                match s.value_id {
+                    NilOrVal::Nil => out.push(0),
+                    NilOrVal::Val(b) => {
+                        out.push(1);
+                        out.extend_from_slice(&b.0);
+                    }
+                }
+                out.extend_from_slice(&s.address.0);
+                out.extend_from_slice(&s.signature.0);
+            }
+        }
+    }
+    Some(())
+}
+
+fn put_round(r: mt::Round, out: &mut Vec<u8>) {
+    match r.as_u32() {
+        None => out.push(0),
+        Some(v) => {
+            out.push(1);
+            out.extend_from_slice(&v.to_be_bytes());
+        }
+    }
+}
+
+fn read_round(r: &mut crate::wire::Reader<'_>) -> Result<mt::Round, crate::wire::WireError> {
+    use crate::wire::WireError;
+    if r.flag().map_err(|_| WireError::Malformed("round flag"))? {
+        let v = r.u32()?;
+        if v == u32::MAX {
+            // u32::MAX is how the adapter maps nil rounds; a real round never reaches it.
+            return Err(WireError::Malformed("round value"));
+        }
+        Ok(mt::Round::new(v))
+    } else {
+        Ok(mt::Round::Nil)
+    }
+}
+
+pub(crate) fn decode_extra(
+    polka: bool,
+    r: &mut crate::wire::Reader<'_>,
+) -> Result<EngineMessage, crate::wire::WireError> {
+    use crate::wire::WireError;
+    let height = Height(r.u64()?);
+    let round = read_round(r)?;
+    if polka {
+        let value_id = BlockId(r.array::<32>()?);
+        let n = r.count()?;
+        let mut polka_signatures = Vec::with_capacity(n);
+        for _ in 0..n {
+            let address = ValidatorId(r.array::<20>()?);
+            let signature = MSig(r.signature()?);
+            polka_signatures.push(mt::PolkaSignature { address, signature });
+        }
+        Ok(EngineMessage::new(
+            ENGINE,
+            Extra::Polka(PolkaCertificate {
+                height,
+                round,
+                value_id,
+                polka_signatures,
+            }),
+        ))
+    } else {
+        let cert_type = match r.u8()? {
+            1 => RoundCertificateType::Skip,
+            2 => RoundCertificateType::Precommit,
+            _ => return Err(WireError::Malformed("round certificate type")),
+        };
+        let n = r.count()?;
+        let mut round_signatures = Vec::with_capacity(n);
+        for _ in 0..n {
+            let vote_type = match r.u8()? {
+                1 => VoteType::Prevote,
+                2 => VoteType::Precommit,
+                _ => return Err(WireError::Malformed("vote type")),
+            };
+            let value_id = if r.flag()? {
+                NilOrVal::Val(BlockId(r.array::<32>()?))
+            } else {
+                NilOrVal::Nil
+            };
+            let address = ValidatorId(r.array::<20>()?);
+            let signature = MSig(r.signature()?);
+            round_signatures.push(mt::RoundSignature {
+                vote_type,
+                value_id,
+                address,
+                signature,
+            });
+        }
+        Ok(EngineMessage::new(
+            ENGINE,
+            Extra::Round(RoundCertificate {
+                height,
+                round,
+                cert_type,
+                round_signatures,
+            }),
+        ))
+    }
+}
+
 // יְהֹוָה יִרְאֶה

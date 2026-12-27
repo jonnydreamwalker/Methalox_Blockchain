@@ -341,3 +341,33 @@ vectors, wire formats, tx field order, and recorded 3-node replay are unchanged)
   conflicting_certificate_at_finalized_height_is_rejected, monotonic_finality_advancement_across_multiple_heights,
   unconfigured_finality_rejects_certificate_and_leaves_v13_behavior_unchanged, raw_block_hash_is_not_accepted_as_engine_block_id,
   finalized_floor_survives_restart_and_still_blocks_reorgs, fork_blocks_stored_before_finality_cannot_reorg_after_finalization.
+
+## Phase 1 BFT finality — BFT network codec and opt-in node driver (Dec 26, 2026)
+BUILT (opt-in only; a node started without METHALOX_BFT_CHAIN_ID and METHALOX_BFT_ACTIVATION_HEIGHT behaves exactly as v13.5.1):
+- crates/methalox-bft/src/wire.rs plus private helpers in malachite.rs and commonware.rs: canonical byte form of every
+  engine broadcast (neutral signed votes and proposals, Malachite polka and round certificates, Commonware Simplex
+  proposal/vote/certificate step messages). Strict decoding: unknown kind, wrong engine id, bad option flag, bad
+  signature length, oversized fields and trailing bytes are rejected. No Malachite or Commonware type is public.
+- crates/methalox-net/src/bft_codec.rs: versioned frame (magic MXBFTNET, version 1, tag, body, SHA-256 checksum) for
+  engine step messages, CommitCertificate, engine-switch proposals and certificates, and equivocation evidence.
+  Rejects oversize frames, bad magic, unknown version/tag, checksum mismatch, malformed bodies and trailing bytes.
+  v13.5.1 SyncMessage gossip and the libp2p behaviour are unchanged.
+- fuzz/fuzz_targets/decode_bft_net.rs: accepts only canonical frames (decode, re-encode, byte-identical).
+- crates/methalox-node/src/bft_driver.rs: opt-in BftDriver. The BFT payload of a canonical block is the 32 raw bytes of
+  its block hash, certified as BlockId::of(height, payload). A proposal is valid only if it carries the canonical
+  block hash at that height. Commits are applied through MethaloxChain::apply_finality_certificate, which persists the
+  .finality sidecar. All driver traffic is methalox-net BFT frames. Votes are signed through the vote WAL.
+- Node startup: when both METHALOX_BFT_CHAIN_ID and METHALOX_BFT_ACTIVATION_HEIGHT are set (both [OPEN], no defaults;
+  setting only one refuses to start), the node configures finality and, if it has a validator key, builds a driver
+  (Malachite unless METHALOX_BFT_ENGINE=commonware), subscribes to gossip topic methalox-bft-v1-<genesis fp>, and
+  drives the engine on a 100 ms tick. Without those variables nothing is subscribed and no driver exists.
+- crates/methalox-rpc: new read-only method get_finality returns configured, finalized_height and finalized_hash.
+  get_status and every other method are unchanged.
+- Tests: 6 codec tests in methalox-net (round trip of every message kind, oversize, trailing bytes, unknown
+  version/tag/magic, every single bit flip, truncation) and 4 node driver tests (4 validators finalize canonical
+  blocks over the codec with monotonically advancing finalized height; a heavier competing fork at or below the
+  finalized height is rejected on every node; restart restores and re-verifies the .finality floor and refuses a
+  corrupt sidecar; env parser leaves finality off when unset).
+- Limits: the driver finalizes canonical blocks that the existing block production already stored; it does not replace
+  block production or proposer selection. Validator-set changes, BFT sync of certificates to new peers, stake-weighted
+  proposer selection, Malachite lock replay and mixed-version activation are still not done.

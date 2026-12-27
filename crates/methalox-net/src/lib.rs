@@ -19,6 +19,8 @@ use tokio::sync::oneshot;
 use tracing::{info, warn};
 
 use methalox_consensus::{lock_chain, MethaloxChain};
+pub mod bft_codec;
+
 use methalox_types::{PrivateRelayRequest, PrivateRelayResponse, SyncMessage, CHAIN_ID};
 
 pub fn peer_key_path() -> PathBuf {

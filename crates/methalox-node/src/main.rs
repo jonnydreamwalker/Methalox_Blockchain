@@ -154,6 +154,14 @@ fn exit_with(message: String) -> ! {
     std::process::exit(1);
 }
 
+/// Engine for the opt-in BFT driver: Malachite unless METHALOX_BFT_ENGINE=commonware.
+fn bft_engine_from_env() -> bft_driver::DriverEngine {
+    match std::env::var("METHALOX_BFT_ENGINE").as_deref() {
+        Ok("commonware") => bft_driver::DriverEngine::Commonware,
+        _ => bft_driver::DriverEngine::Malachite,
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -187,6 +195,49 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             warn!("Node is staked but has no valid validator key — will not produce blocks");
         }
     }
+    // Opt-in BFT finality (Phase 1). Without METHALOX_BFT_CHAIN_ID and
+    // METHALOX_BFT_ACTIVATION_HEIGHT the node starts exactly as v13.5.1.
+    let bft_driver = match bft_driver::finality_config_from_env() {
+        Ok(None) => None,
+        Err(reason) => {
+            error!("BFT finality configuration refused: {reason}");
+            exit_with(format!("BFT finality configuration refused: {reason}"));
+        }
+        Ok(Some(config)) => {
+            chain.configure_finality(config.clone());
+            match (chain.validator_sk.clone(), hex::decode(&node_address)) {
+                (Some(sk), Ok(pk)) if pk.len() == methalox_crypto::MLDSA44_PUBLIC_KEY_BYTES => {
+                    let mut wal = MethaloxChain::finality_sidecar_path().into_os_string();
+                    wal.push(".bft-wal");
+                    match bft_driver::BftDriver::new(
+                        config,
+                        bft_engine_from_env(),
+                        pk,
+                        sk,
+                        std::path::Path::new(&wal),
+                        &chain,
+                    ) {
+                        Ok(driver) => {
+                            info!(
+                                "BFT finality configured; driver ready on {:?} (finalized height {:?})",
+                                driver.engine_kind(),
+                                chain.finalized_height()
+                            );
+                            Some(driver)
+                        }
+                        Err(e) => {
+                            exit_with(format!("BFT finality driver could not start: {e:?}"));
+                        }
+                    }
+                }
+                _ => {
+                    info!("BFT finality configured; no validator key, so this node verifies finality but does not vote");
+                    None
+                }
+            }
+        }
+    };
+    let _bft_driver = bft_driver;
     let chain = Arc::new(Mutex::new(chain));
 
     info!(
@@ -275,6 +326,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut swarm, block_topic, tx_topic, sync_topic) =
         build_swarm(&local_key, local_peer_id, &gfp, NODE_VERSION)?;
 
+    // BFT frames travel on their own gossip topic, subscribed only when this node runs a driver.
+    let bft_topic = gossipsub::IdentTopic::new(format!("methalox-bft-v1-{gfp}"));
+    let mut bft_driver = _bft_driver;
+    if bft_driver.is_some() {
+        swarm.behaviour_mut().gossipsub.subscribe(&bft_topic)?;
+        info!("BFT finality driver subscribed to {}", bft_topic);
+    }
+    let bft_started = std::time::Instant::now();
+    let mut bft_tick = time::interval(Duration::from_millis(100));
+
     let listen_port = std::env::var("METHALOX_PORT").unwrap_or_else(|_| "4001".into());
     swarm.listen_on(format!("/ip4/0.0.0.0/tcp/{listen_port}").parse()?)?;
 
@@ -324,6 +385,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             _ = sync_tick.tick() => {
                 request_blocks(&mut swarm, &chain_clone, &sync_topic);
+            }
+            _ = bft_tick.tick(), if bft_driver.is_some() => {
+                if let Some(driver) = bft_driver.as_mut() {
+                    let now = bft_started.elapsed();
+                    let mut c = lock_chain(&chain_clone);
+                    driver.poll_chain(&mut c, now);
+                    driver.on_time(&mut c, now);
+                    drop(c);
+                    for frame in driver.take_outbound() {
+                        if let Err(e) = swarm.behaviour_mut().gossipsub.publish(bft_topic.clone(), frame) {
+                            tracing::debug!("BFT frame not sent: {e}");
+                        }
+                    }
+                }
             }
             Some(raw_tx) = tx_gossip_receiver.recv() => {
                 let _ = swarm.behaviour_mut().gossipsub.publish(tx_topic.clone(), raw_tx);
@@ -403,6 +478,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             if let Ok(tx) = bincode::deserialize::<Transaction>(&message.data) {
                                 let mut chain = lock_chain(&chain_clone);
                                 let _ = chain.push_mempool(tx);
+                            }
+                        } else if bft_driver.is_some() && message.topic == bft_topic.hash() {
+                            if let Some(driver) = bft_driver.as_mut() {
+                                let now = bft_started.elapsed();
+                                let mut c = lock_chain(&chain_clone);
+                                driver.on_frame(&mut c, &message.data, now);
+                                drop(c);
+                                for frame in driver.take_outbound() {
+                                    if let Err(e) = swarm.behaviour_mut().gossipsub.publish(bft_topic.clone(), frame) {
+                                        tracing::debug!("BFT frame not sent: {e}");
+                                    }
+                                }
                             }
                         } else if message.topic == sync_topic.hash() {
                             if let Ok(msg) = bincode::deserialize::<SyncMessage>(&message.data) {
@@ -2805,6 +2892,7 @@ mod tests {
 }
 
 /// Golden vectors captured from v13.5.1 (byte-identical encodings across refactors).
+mod bft_driver;
 #[cfg(test)]
 mod golden_vectors;
 /// Ledger invariant property tests (supply conservation, nonces).

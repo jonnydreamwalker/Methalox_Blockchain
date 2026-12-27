@@ -40,6 +40,7 @@ pub mod signer;
 pub mod switch;
 pub mod types;
 pub mod wal;
+pub mod wire;
 
 pub use certificate::CommitCertificate;
 pub use commonware::{
@@ -52,4 +53,5 @@ pub use engine::{
 };
 pub use malachite::{MalachiteConfig, MalachiteEngine};
 pub use types::*;
+pub use wire::{decode_engine_message, encode_engine_message, WireError};
 // יְהֹוָה יִרְאֶה

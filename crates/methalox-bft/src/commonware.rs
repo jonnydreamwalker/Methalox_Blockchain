@@ -2181,4 +2181,101 @@ pub fn run_hosted_simulation(cfg: HostedSimConfig) -> HostedSimResult {
         wall_elapsed: wall_start.elapsed(),
     }
 }
+
+/// Wire form of the private Commonware step messages. Layout: one kind byte (1 proposal,
+/// 2 vote, 3 certificate), the chain height, then the Commonware canonical encoding of the
+/// vote or certificate (and the proposal payload). Decoding is strict about trailing bytes.
+pub(crate) fn encode_cw_wire(msg: &EngineMessage) -> Option<Vec<u8>> {
+    let wire = msg.payload::<CwWire>(CW)?;
+    let mut out = Vec::new();
+    match wire {
+        CwWire::Proposal {
+            height,
+            payload,
+            vote,
+        } => {
+            out.push(1);
+            out.extend_from_slice(&height.0.to_be_bytes());
+            out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+            out.extend_from_slice(payload);
+            out.extend_from_slice(&vote.encode());
+        }
+        CwWire::Vote { height, vote } => {
+            out.push(2);
+            out.extend_from_slice(&height.0.to_be_bytes());
+            out.extend_from_slice(&vote.encode());
+        }
+        CwWire::Cert {
+            height,
+            cert,
+            payload,
+        } => {
+            out.push(3);
+            out.extend_from_slice(&height.0.to_be_bytes());
+            match payload {
+                None => out.push(0),
+                Some(p) => {
+                    out.push(1);
+                    out.extend_from_slice(&(p.len() as u32).to_be_bytes());
+                    out.extend_from_slice(p);
+                }
+            }
+            out.extend_from_slice(&cert.encode());
+        }
+    }
+    Some(out)
+}
+
+fn cw_read_exact<T>(bytes: &[u8], cfg: &T::Cfg) -> Option<T>
+where
+    T: commonware_codec::Read,
+{
+    let mut buf = bytes::Bytes::copy_from_slice(bytes);
+    let v = T::read_cfg(&mut buf, cfg).ok()?;
+    if bytes::Buf::remaining(&buf) != 0 {
+        return None;
+    }
+    Some(v)
+}
+
+pub(crate) fn decode_cw_wire(bytes: &[u8]) -> Option<EngineMessage> {
+    let mut r = crate::wire::Reader::new(bytes);
+    let kind = r.u8().ok()?;
+    let height = Height(r.u64().ok()?);
+    let rest_start = bytes.len() - r.remaining_len();
+    let wire = match kind {
+        1 => {
+            let payload = r.blob(crate::wire::MAX_WIRE_PAYLOAD_BYTES).ok()?.to_vec();
+            let at = bytes.len() - r.remaining_len();
+            let vote: CwVoteMsg = cw_read_exact(&bytes[at..], &())?;
+            CwWire::Proposal {
+                height,
+                payload,
+                vote,
+            }
+        }
+        2 => {
+            let vote: CwVoteMsg = cw_read_exact(&bytes[rest_start..], &())?;
+            CwWire::Vote { height, vote }
+        }
+        3 => {
+            let payload = match r.u8().ok()? {
+                0 => None,
+                1 => Some(r.blob(crate::wire::MAX_WIRE_PAYLOAD_BYTES).ok()?.to_vec()),
+                _ => return None,
+            };
+            let at = bytes.len() - r.remaining_len();
+            let participants = crate::types::MAX_VALIDATORS;
+            let cert: CwCertMsg = cw_read_exact(&bytes[at..], &participants)?;
+            CwWire::Cert {
+                height,
+                cert,
+                payload,
+            }
+        }
+        _ => return None,
+    };
+    Some(EngineMessage::new(CW, wire))
+}
+
 // יְהֹוָה יִרְאֶה

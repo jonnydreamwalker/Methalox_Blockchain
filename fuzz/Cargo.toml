@@ -15,6 +15,7 @@ methalox-types = { path = "../crates/methalox-types" }
 methalox-crypto = { path = "../crates/methalox-crypto", features = ["scroll"] }
 methalox-spiritgraph = { path = "../crates/methalox-spiritgraph" }
 methalox-coldsign = { path = "../crates/methalox-coldsign" }
+methalox-net = { path = "../crates/methalox-net" }
 
 # Separate workspace: built with nightly by cargo-fuzz, not by the stable workspace.
 [workspace]
@@ -86,6 +87,13 @@ bench = false
 [[bin]]
 name = "decode_coldsign"
 path = "fuzz_targets/decode_coldsign.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_bft_net"
+path = "fuzz_targets/decode_bft_net.rs"
 test = false
 doc = false
 bench = false

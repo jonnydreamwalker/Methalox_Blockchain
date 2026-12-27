@@ -3954,6 +3954,7 @@ dependencies = [
  "jsonrpsee",
  "libp2p",
  "merlin",
+ "methalox-bft",
  "methalox-cli",
  "methalox-consensus",
  "methalox-crypto",
@@ -4113,8 +4114,10 @@ version = "13.5.1"
 dependencies = [
  "bincode",
  "libp2p",
+ "methalox-bft",
  "methalox-consensus",
  "methalox-types",
+ "sha2 0.10.9",
  "tokio",
  "tracing",
 ]
