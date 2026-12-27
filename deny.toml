@@ -58,6 +58,7 @@ exceptions = [
     { allow = ["BUSL-1.1"], crate = "methalox-crypto" },
     { allow = ["BUSL-1.1"], crate = "methalox-env" },
     { allow = ["BUSL-1.1"], crate = "methalox-guardian" },
+    { allow = ["BUSL-1.1"], crate = "methalox-lamp-btc" },
     { allow = ["BUSL-1.1"], crate = "methalox-ledger" },
     { allow = ["BUSL-1.1"], crate = "methalox-mempool" },
     { allow = ["BUSL-1.1"], crate = "methalox-net" },

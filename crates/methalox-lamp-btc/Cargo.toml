@@ -1,0 +1,15 @@
+[package]
+name = "methalox-lamp-btc"
+version = "13.5.1"
+edition = "2021"
+description = "Methalox Phase 4a standalone Bitcoin Lampstand verifier: 80-byte header codec, double-SHA-256, compact nBits proof of work, integer-only chainwork, header-chain tracking with confirmation depth and reorg detection, Merkle inclusion proofs, strict OP_RETURN Demiurge stamp extraction, and stamp equivocation checks. Not wired into consensus, logos, node, or types."
+license = "BUSL-1.1"
+publish = false
+rust-version = "1.87"
+
+[dependencies]
+sha2 = "0.10"
+
+[dev-dependencies]
+hex = "0.4"
+proptest = "1"
