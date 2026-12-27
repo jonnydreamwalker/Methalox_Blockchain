@@ -4037,6 +4037,7 @@ version = "13.5.1"
 dependencies = [
  "bincode",
  "hex",
+ "methalox-bft",
  "methalox-crypto",
  "methalox-env",
  "methalox-ledger",

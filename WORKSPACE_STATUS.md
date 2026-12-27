@@ -311,6 +311,33 @@ BUILT in crates/methalox-bft (still NOT wired into methalox-consensus or methalo
   latency ~124 ms, 3-signer cert 7,369 B), hosted async Simplex uneven stakes [60,20,10,10] (80% 2-node finalizes with
   2-signer cert 4,929 B; 40% 3-node halts safely with 0 commits), step-driven uneven stakes, invalid block rejection,
   equivocation + nullify/finalize evidence with 85/15 slash split, and deterministic WAL re-sign + HostedEngine lifecycle.
-- Remaining before Phase 1 complete: wiring methalox-bft into methalox-consensus / methalox-node,
-  finalized_block_is_never_reorganised, validator-set changes, sync, network codec, stake-weighted proposer selection,
+- Remaining before Phase 1 complete: wiring methalox-bft into methalox-node,
+  validator-set changes, sync, network codec, stake-weighted proposer selection,
   Malachite lock replay, mixed-version activation. OPEN: slashed fraction, unjail rule, chain id, activation height.
+
+## Phase 1 BFT finality — methalox-consensus finality wiring (Dec 26, 2026)
+BUILT in crates/methalox-consensus (still NOT wired into methalox-node: the node does not yet run a BFT engine or feed
+certificates in; [OPEN] chain id and activation height remain caller-supplied via FinalityConfig, so v13.5.1 golden
+vectors, wire formats, tx field order, and recorded 3-node replay are unchanged):
+- crates/methalox-consensus/src/finality.rs: FinalityConfig, FinalizedCheckpoint, FinalityTracker, FinalityError,
+  bft_payload_for_block_hash, block_id_for_canonical_block, and MethaloxChain finality API (configure_finality,
+  finalized_checkpoint, finalized_height, bft_validator_set, apply_finality_certificate,
+  apply_finality_certificate_with_validators, finality_allows_chain, finality_sidecar_path, restore_finality_sidecar).
+- Verifies engine-neutral methalox-bft CommitCertificate (both Malachite and Commonware Simplex) against the active
+  >2/3-stake ML-DSA-44 validator set and monotonically advances the finalized floor (rejecting forged, low-stake,
+  mismatched, conflicting, regressive, disallowed-engine, or pre-activation certs).
+- Block binding uses the engine rule: both engines id a proposal as BlockId::of(height, payload). Convention for the
+  later node wiring: the BFT payload for a Methalox block is the 32 raw bytes of its canonical block hash, so the
+  certified id must equal BlockId::of(height, block hash bytes). A certificate carrying the raw hash as its id is rejected.
+- Enforces finalized_block_is_never_reorganised across consider_side_block, replay_from_blocks, apply_incoming_block
+  (node sync and gossip both enter through these), and prune_side_blocks; legal reorgs strictly above the finalized
+  height preserve all finalized checkpoints.
+- Restart: verified checkpoints, their validator sets, and the config are written atomically to a sidecar file
+  (<state file>.finality) when a certificate is applied; the v13 state file format is unchanged. load_chain restores and
+  re-verifies the sidecar and refuses to start if it is unreadable, malformed, fails verification, or names a block that
+  is not on the saved canonical chain. Limit: deleting the sidecar file removes the floor on the next start.
+- Tests (9 in crates/methalox-consensus, all passing): finalized_block_is_never_reorganised,
+  invalid_forged_or_insufficient_stake_certificate_is_rejected, certificate_for_mismatched_block_hash_is_rejected,
+  conflicting_certificate_at_finalized_height_is_rejected, monotonic_finality_advancement_across_multiple_heights,
+  unconfigured_finality_rejects_certificate_and_leaves_v13_behavior_unchanged, raw_block_hash_is_not_accepted_as_engine_block_id,
+  finalized_floor_survives_restart_and_still_blocks_reorgs, fork_blocks_stored_before_finality_cannot_reorg_after_finalization.

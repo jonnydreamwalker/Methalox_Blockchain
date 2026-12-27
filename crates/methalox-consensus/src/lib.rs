@@ -15,6 +15,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tracing::{error, info, warn};
 
+pub mod finality;
+pub use finality::{
+    bft_payload_for_block_hash, block_id_for_canonical_block, FinalityConfig, FinalityError,
+    FinalityTracker, FinalizedCheckpoint,
+};
+
 /// Block hash = SHA-256(BLOCK_HASH_DOMAIN ‖ u64le(len chain_id) ‖ chain_id ‖ bincode(header)).
 pub const BLOCK_HASH_DOMAIN: &[u8] = b"METHALOX-BLOCK-HASH-V13\0";
 /// Validators sign BLOCK_SIGNING_DOMAIN ‖ u64le(len chain_id) ‖ chain_id ‖ hash (ML-DSA-44 only).
@@ -97,6 +103,8 @@ pub struct MethaloxChain {
     pub node_validator_id: String,
     /// Loaded ML-DSA secret for block production (None => never produce)
     pub validator_sk: Option<MlDsaSigner>,
+    /// Verified BFT finality checkpoints (empty/unconfigured by default so v13.5.1 is unchanged).
+    pub finality: FinalityTracker,
 }
 
 impl MethaloxChain {
@@ -163,6 +171,7 @@ impl MethaloxChain {
             node_address,
             node_validator_id,
             validator_sk: None,
+            finality: FinalityTracker::default(),
         }
     }
 
@@ -374,6 +383,10 @@ impl MethaloxChain {
         if blocks.is_empty() || blocks[0].index != 0 {
             return None;
         }
+        if !self.finality_allows_chain(&blocks) {
+            warn!("refusing chain replay that violates verified BFT finality");
+            return None;
+        }
         let mut c = MethaloxChain::new_with_founder(
             self.node_address.clone(),
             self.ledger.founder_pubkey.clone(),
@@ -381,6 +394,7 @@ impl MethaloxChain {
         c.ledger.founder_pubkey = self.ledger.founder_pubkey.clone();
         c.validator_sk = self.validator_sk.clone();
         c.node_validator_id = self.node_validator_id.clone();
+        c.finality = self.finality.clone();
         if blocks[0].hash != c.store.blocks[0].hash {
             return None;
         }
@@ -484,6 +498,17 @@ impl MethaloxChain {
                 );
             }
         }
+        if let Some(fh) = self.finalized_height() {
+            if block.index <= fh {
+                warn!(
+                    "ignoring side block #{} ({}) at or below finalized height {}",
+                    block.index,
+                    short(&block.hash),
+                    fh
+                );
+                return;
+            }
+        }
         if self.store.side_blocks.len() < 10_000 {
             self.store
                 .side_blocks
@@ -522,6 +547,16 @@ impl MethaloxChain {
             warn!("refusing reorg deeper than {MAX_REORG_DEPTH} (ancestor depth={depth})");
             return;
         }
+        if !self.finality_allows_chain(&path) {
+            if let Some(cp) = self.finalized_checkpoint() {
+                warn!(
+                    "refusing reorg across finalized height {} (finalized block {} cannot be reorganised)",
+                    cp.height,
+                    short(&cp.block_hash)
+                );
+            }
+            return;
+        }
         // Atomic: replay builds a scratch chain; live state is untouched until Option::Some returns.
         // On failure (None), balances/stakes/mempool stay as they were.
         let Some(new_c) = self.replay_from_blocks(path) else {
@@ -548,13 +583,78 @@ impl MethaloxChain {
 
     pub fn prune_side_blocks(&mut self) {
         let tip_idx = (self.store.blocks.len() as u64).saturating_sub(1);
-        self.store
-            .side_blocks
-            .retain(|_, b| b.index + MAX_REORG_DEPTH >= tip_idx);
+        let finalized_floor = self.finalized_height();
+        self.store.side_blocks.retain(|_, b| {
+            b.index + MAX_REORG_DEPTH >= tip_idx
+                && finalized_floor.map(|fh| b.index > fh).unwrap_or(true)
+        });
     }
 
     pub fn height(&self) -> u64 {
         self.store.blocks.last().map(|b| b.index).unwrap_or(0)
+    }
+
+    /// Enable BFT finality verification with caller-supplied `[OPEN]` parameters.
+    pub fn configure_finality(&mut self, config: FinalityConfig) {
+        self.finality.configure(config);
+    }
+
+    /// Highest verified BFT finality checkpoint, if any.
+    pub fn finalized_checkpoint(&self) -> Option<&FinalizedCheckpoint> {
+        self.finality.latest()
+    }
+
+    /// Highest finalized canonical block height, if any.
+    pub fn finalized_height(&self) -> Option<u64> {
+        self.finality.finalized_height()
+    }
+
+    /// True iff `candidate` preserves every verified finalized checkpoint (cannot truncate below
+    /// or diverge at/before any finalized height).
+    pub fn finality_allows_chain(&self, candidate: &[Block]) -> bool {
+        self.finality.allows_chain(candidate)
+    }
+
+    /// Build a `methalox-bft` `ValidatorSet` from the current ledger's active staked validators.
+    pub fn bft_validator_set(&self) -> Result<methalox_bft::ValidatorSet, FinalityError> {
+        finality::validator_set_from_ledger(&self.ledger)
+    }
+
+    /// Verify a `methalox-bft` `CommitCertificate` against the current ledger's active validator
+    /// set and monotonically advance the finalized floor to `height`.
+    pub fn apply_finality_certificate(
+        &mut self,
+        height: u64,
+        certificate: methalox_bft::CommitCertificate,
+    ) -> Result<&FinalizedCheckpoint, FinalityError> {
+        let validators = self.bft_validator_set()?;
+        self.apply_finality_certificate_with_validators(height, certificate, &validators)
+    }
+
+    /// Verify a `methalox-bft` `CommitCertificate` against an explicit `ValidatorSet` and
+    /// monotonically advance the finalized floor to `height`.
+    pub fn apply_finality_certificate_with_validators(
+        &mut self,
+        height: u64,
+        certificate: methalox_bft::CommitCertificate,
+        validators: &methalox_bft::ValidatorSet,
+    ) -> Result<&FinalizedCheckpoint, FinalityError> {
+        let before = self.finality.clone();
+        let checkpoint =
+            self.finality
+                .apply_certificate(height, certificate, &self.store.blocks, validators)?;
+        let finalized_height = checkpoint.height;
+        self.prune_side_blocks();
+        // Durably record the new floor beside the state file before reporting success, so a
+        // restart cannot forget it. On failure, roll the in-memory floor back.
+        if let Err(reason) = self.save_finality_sidecar() {
+            self.finality = before;
+            return Err(FinalityError::PersistenceFailed(reason));
+        }
+        Ok(self
+            .finality
+            .checkpoint_at(finalized_height)
+            .expect("checkpoint was just stored"))
     }
 
     pub fn hash_block(block: &Block) -> String {
@@ -1149,6 +1249,49 @@ impl MethaloxChain {
         false
     }
 
+    /// Sidecar path holding verified BFT finality checkpoints: the state file path with a
+    /// ".finality" suffix appended. The v13 state file format is unchanged.
+    pub fn finality_sidecar_path() -> PathBuf {
+        let mut path = state_file_path().into_os_string();
+        path.push(".finality");
+        PathBuf::from(path)
+    }
+
+    /// Atomically write the finality sidecar when finality is configured.
+    fn save_finality_sidecar(&self) -> Result<(), String> {
+        let Some(encoded) = self.finality.encode_sidecar() else {
+            return Ok(());
+        };
+        let path = Self::finality_sidecar_path();
+        let mut tmp = path.clone().into_os_string();
+        tmp.push(".tmp");
+        write_state_file_atomic(&path, &PathBuf::from(tmp), &encoded)
+    }
+
+    /// Load and re-verify the finality sidecar, if one exists, into this chain.
+    ///
+    /// A missing sidecar leaves finality unconfigured. A sidecar that is unreadable, malformed,
+    /// fails certificate re-verification, or names a block that is not on the saved canonical
+    /// chain is an error: the caller must refuse to start instead of running without the floor.
+    pub fn restore_finality_sidecar(&mut self) -> Result<(), String> {
+        let path = Self::finality_sidecar_path();
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => {
+                return Err(format!(
+                    "cannot read finality sidecar {}: {error}",
+                    path.display()
+                ))
+            }
+        };
+        let tracker = FinalityTracker::decode_sidecar_verified(&bytes, &self.store.blocks)
+            .map_err(|error| format!("finality sidecar {}: {error}", path.display()))?;
+        self.finality = tracker;
+        self.prune_side_blocks();
+        Ok(())
+    }
+
     pub fn save_to_disk(&self) -> Result<(), String> {
         let state = PersistedChainState {
             base: self.to_state(),
@@ -1375,6 +1518,9 @@ pub fn load_chain(node_address: String) -> MethaloxChain {
         panic!("Private-anchor index does not match canonical block history; refusing startup");
     }
     chain.ledger.anchored_private_txs = derived_anchors;
+    chain
+        .restore_finality_sidecar()
+        .unwrap_or_else(|error| panic!("Refusing to start without verified BFT finality: {error}"));
     info!(
         "{CHAIN_ID} chain state loaded and replay-verified from {}",
         path.display()

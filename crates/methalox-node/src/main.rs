@@ -782,7 +782,7 @@ mod hybrid_private_tests {
                 .open_for(
                     &txid,
                     "alice",
-                    &MlKemSecret::from_bytes(keys.get("alice").unwrap().as_slice().to_vec())
+                    &MlKemSecret::from_bytes(keys.get("alice").unwrap().clone())
                 )
                 .unwrap()
                 .amount,
@@ -793,7 +793,7 @@ mod hybrid_private_tests {
                 .open_for(
                     &txid,
                     "bob",
-                    &MlKemSecret::from_bytes(keys.get("bob").unwrap().as_slice().to_vec())
+                    &MlKemSecret::from_bytes(keys.get("bob").unwrap().clone())
                 )
                 .unwrap()
                 .amount,
@@ -804,7 +804,7 @@ mod hybrid_private_tests {
                 .open_for_auditor(
                     &txid,
                     "auditor",
-                    &MlKemSecret::from_bytes(keys.get("auditor").unwrap().as_slice().to_vec())
+                    &MlKemSecret::from_bytes(keys.get("auditor").unwrap().clone())
                 )
                 .unwrap()
                 .amount,
@@ -814,7 +814,7 @@ mod hybrid_private_tests {
             .open_for(
                 &txid,
                 "outsider",
-                &MlKemSecret::from_bytes(keys.get("outsider").unwrap().as_slice().to_vec())
+                &MlKemSecret::from_bytes(keys.get("outsider").unwrap().clone())
             )
             .is_err());
         let auditor_package = domain.disclosure_package_for(&txid, "auditor").unwrap();
@@ -855,7 +855,7 @@ mod hybrid_private_tests {
             .open_for_auditor(
                 &txid,
                 "auditor",
-                &MlKemSecret::from_bytes(keys.get("auditor").unwrap().as_slice().to_vec())
+                &MlKemSecret::from_bytes(keys.get("auditor").unwrap().clone())
             )
             .is_err());
     }
