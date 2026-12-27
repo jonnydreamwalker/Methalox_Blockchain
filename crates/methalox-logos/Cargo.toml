@@ -1,0 +1,16 @@
+[package]
+name = "methalox-logos"
+version = "13.5.1"
+edition = "2021"
+description = "Logos layer (Phase 2): Altar buffer, Demiurge record, Crown Lock state machine, hash-chained event log, Silver Cord, lamp switches, rolling checkpoints and the lamp-side Crown Lock. Integer only, deterministic (not wired into consensus or the node)"
+license = "BUSL-1.1"
+publish = false
+rust-version = "1.87"
+
+[dependencies]
+methalox-lampstand = { path = "../methalox-lampstand" }
+sha2 = "0.10"
+
+[dev-dependencies]
+proptest = "1"
+methalox-lampstand = { path = "../methalox-lampstand", features = ["simulated-lamp"] }

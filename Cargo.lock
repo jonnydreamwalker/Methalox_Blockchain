@@ -4088,6 +4088,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "methalox-lampstand"
+version = "13.5.1"
+dependencies = [
+ "proptest",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "methalox-ledger"
 version = "13.5.1"
 dependencies = [
@@ -4097,6 +4105,15 @@ dependencies = [
  "secp256k1",
  "sha2 0.10.9",
  "slh-dsa",
+]
+
+[[package]]
+name = "methalox-logos"
+version = "13.5.1"
+dependencies = [
+ "methalox-lampstand",
+ "proptest",
+ "sha2 0.10.9",
 ]
 
 [[package]]

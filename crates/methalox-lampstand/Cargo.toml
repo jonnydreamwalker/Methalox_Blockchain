@@ -1,0 +1,18 @@
+[package]
+name = "methalox-lampstand"
+version = "13.5.1"
+edition = "2021"
+description = "Lampstand trait for the seven lamps (BTC, ETH, XRP, NEAR, Hedera, Algorand, IOTA): stamp types, lamp status, and a test-only SIMULATED lamp. No keys, no network (Phase 2, not wired into consensus or the node)"
+license = "BUSL-1.1"
+publish = false
+rust-version = "1.87"
+
+[features]
+# TEST ONLY: compiles the SIMULATED lamp for downstream crates' tests. Never enabled by default.
+simulated-lamp = []
+
+[dependencies]
+sha2 = "0.10"
+
+[dev-dependencies]
+proptest = "1"

@@ -6,6 +6,8 @@ members = ["crates/methalox-types", "crates/methalox-provenance", "crates/methal
     "crates/methalox-store",
     "crates/methalox-consensus",
     "crates/methalox-bft",
+    "crates/methalox-lampstand",
+    "crates/methalox-logos",
     "crates/methalox-coldsign",
     "crates/methalox-guardian",
     "crates/methalox-net",
