@@ -1,0 +1,16 @@
+[package]
+name = "methalox-cert"
+version = "13.5.1"
+edition = "2021"
+description = "Phase 2c long-term records for Methalox (standalone, not wired into consensus): AlgSuiteId prefix, dual-family hashing (SHA-256 + SHA3-256), Seven-Certificate records with bounded inclusion proofs, signed epoch snapshots, and 7-lamp commit-reveal outside-print random draw"
+license = "BUSL-1.1"
+publish = false
+rust-version = "1.87"
+
+[dependencies]
+sha2 = "0.10"
+sha3 = "0.10"
+
+[dev-dependencies]
+hex = "0.4"
+proptest = "1.12"

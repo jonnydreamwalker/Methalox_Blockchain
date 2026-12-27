@@ -4002,6 +4002,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "methalox-cert"
+version = "13.5.1"
+dependencies = [
+ "hex",
+ "proptest",
+ "sha2 0.10.9",
+ "sha3 0.10.9",
+]
+
+[[package]]
 name = "methalox-cli"
 version = "13.5.1"
 dependencies = [
