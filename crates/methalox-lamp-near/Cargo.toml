@@ -1,0 +1,15 @@
+[package]
+name = "methalox-lamp-near"
+version = "13.5.1"
+edition = "2021"
+description = "Methalox Phase 4d standalone NEAR Protocol Lampstand verifier: strict Borsh reader and writer, base58, BlockHeaderInnerLite codec and NEAR block hash, header chain tracking with confirmation depth and rollback detection, Merkle path and light-client execution outcome proofs, execution outcome log stamp extraction, and stamp equivocation checks. Not wired into consensus, logos, node, or types."
+license = "BUSL-1.1"
+publish = false
+rust-version = "1.87"
+
+[dependencies]
+sha2 = "0.10"
+
+[dev-dependencies]
+hex = "0.4"
+proptest = "1"
