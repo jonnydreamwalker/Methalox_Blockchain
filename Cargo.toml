@@ -11,7 +11,7 @@ members = ["crates/methalox-types", "crates/methalox-provenance", "crates/methal
     "crates/methalox-net",
     "crates/methalox-private",
     "crates/methalox-rpc",
-    "crates/methalox-cli", "crates/methalox-spiritgraph", "crates/methalox-node", "xtask"]
+    "crates/methalox-cli", "crates/methalox-spiritgraph", "crates/methalox-node", "crates/methalox-lamp-hedera", "xtask"]
 
 [profile.release]
 lto = true

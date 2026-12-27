@@ -67,6 +67,7 @@ exceptions = [
     { allow = ["BUSL-1.1"], crate = "methalox-spiritgraph" },
     { allow = ["BUSL-1.1"], crate = "methalox-store" },
     { allow = ["BUSL-1.1"], crate = "methalox-types" },
+    { allow = ["BUSL-1.1"], crate = "methalox-lamp-hedera" },
     { allow = ["BUSL-1.1"], crate = "xtask" },
     { allow = ["BUSL-1.1"], crate = "methalox-fuzz" },
 ]

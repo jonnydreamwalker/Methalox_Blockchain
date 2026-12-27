@@ -1,0 +1,17 @@
+[package]
+name = "methalox-lamp-hedera"
+version = "13.5.1"
+edition = "2021"
+description = "Methalox Phase 4e standalone Hedera Hashgraph Lampstand verifier: v6 record stream file parsing, SHA-384 record file and metadata hashes, record stream running hash replay, record file hash chain tracking with confirmation depth and rollback detection, SHA-384 Merkle inclusion of record stream items, RSA-3072 SHA384withRSA node signature files with stake-weighted threshold attestation, HCS topic running hash v3 verification, HCS message stamp extraction, and stamp equivocation checks. Not wired into consensus, logos, node, or types."
+license = "BUSL-1.1"
+authors = ["Jonathan B. Roberts"]
+publish = false
+rust-version = "1.87"
+
+[dependencies]
+sha2 = "0.10"
+num-bigint = "0.4"
+
+[dev-dependencies]
+hex = "0.4"
+proptest = "1"
