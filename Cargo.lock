@@ -4177,6 +4177,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "methalox-scroll"
+version = "13.5.1"
+dependencies = [
+ "hex",
+ "proptest",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "methalox-spiritgraph"
 version = "0.1.0"
 dependencies = [

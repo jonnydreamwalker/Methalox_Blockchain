@@ -1,0 +1,15 @@
+[package]
+name = "methalox-scroll"
+version = "13.5.1"
+edition = "2021"
+description = "Methalox Phase 3 standalone scroll governance state machines: founder rotation and recovery (spec 14.1), witness recovery and replacement (spec 7.3a), opening receipts, and council role checks. Not wired into consensus, node, or types."
+license = "BUSL-1.1"
+publish = false
+rust-version = "1.87"
+
+[dependencies]
+sha2 = "0.10"
+
+[dev-dependencies]
+hex = "0.4"
+proptest = "1"
