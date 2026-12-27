@@ -1,0 +1,15 @@
+[package]
+name = "methalox-lamp-eth"
+version = "13.5.1"
+edition = "2021"
+description = "Methalox Phase 4b standalone Ethereum Lampstand verifier: strict canonical RLP codec, Ethereum block header codec and Keccak-256 block hash across forks, header-chain tracking with confirmation depth and reorg detection, Modified Merkle Patricia Trie receipt proof verification, legacy and EIP-2718 receipt decoding, strict Log Demiurge stamp extraction, and stamp equivocation checks. Not wired into consensus, logos, node, or types."
+license = "BUSL-1.1"
+publish = false
+rust-version = "1.87"
+
+[dependencies]
+sha3 = "0.10.9"
+
+[dev-dependencies]
+hex = "0.4"
+proptest = "1"

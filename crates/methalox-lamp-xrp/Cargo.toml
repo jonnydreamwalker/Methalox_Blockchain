@@ -1,0 +1,15 @@
+[package]
+name = "methalox-lamp-xrp"
+version = "13.5.1"
+edition = "2021"
+description = "Methalox Phase 4c standalone XRPL Lampstand verifier: SHA-512-Half with canonical XRPL hash prefixes, strict variable-length codec, 118-byte ledger header codec, validated-ledger chain tracking with confirmation depth and rollback detection, SHAMap transaction inclusion proofs, strict binary Memo parsing, Demiurge stamp extraction, and stamp equivocation checks. Not wired into consensus, logos, node, or types."
+license = "BUSL-1.1"
+publish = false
+rust-version = "1.87"
+
+[dependencies]
+sha2 = "0.10"
+
+[dev-dependencies]
+hex = "0.4"
+proptest = "1"

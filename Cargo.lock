@@ -4003,6 +4003,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "methalox-cert"
+version = "13.5.1"
+dependencies = [
+ "hex",
+ "proptest",
+ "sha2 0.10.9",
+ "sha3 0.10.9",
+]
+
+[[package]]
 name = "methalox-cli"
 version = "13.5.1"
 dependencies = [
@@ -4089,6 +4099,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "methalox-lamp-btc"
+version = "13.5.1"
+dependencies = [
+ "hex",
+ "proptest",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "methalox-lamp-eth"
+version = "13.5.1"
+dependencies = [
+ "hex",
+ "proptest",
+ "sha3 0.10.9",
+]
+
+[[package]]
+name = "methalox-lamp-xrp"
+version = "13.5.1"
+dependencies = [
+ "hex",
+ "proptest",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "methalox-lampstand"
+version = "13.5.1"
+dependencies = [
+ "proptest",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "methalox-ledger"
 version = "13.5.1"
 dependencies = [
@@ -4098,6 +4143,15 @@ dependencies = [
  "secp256k1",
  "sha2 0.10.9",
  "slh-dsa",
+]
+
+[[package]]
+name = "methalox-logos"
+version = "13.5.1"
+dependencies = [
+ "methalox-lampstand",
+ "proptest",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -4161,6 +4215,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "methalox-reserve"
+version = "13.5.1"
+dependencies = [
+ "hex",
+ "proptest",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "methalox-rpc"
 version = "13.5.1"
 dependencies = [
@@ -4178,6 +4241,15 @@ dependencies = [
  "sha2 0.10.9",
  "subtle",
  "tokio",
+]
+
+[[package]]
+name = "methalox-scroll"
+version = "13.5.1"
+dependencies = [
+ "hex",
+ "proptest",
+ "sha2 0.10.9",
 ]
 
 [[package]]
