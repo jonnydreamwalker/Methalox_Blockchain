@@ -1,0 +1,15 @@
+[package]
+name = "methalox-reserve"
+version = "13.5.1"
+edition = "2021"
+description = "Phase 2b fees, witness-fee reserve, paid co-witnessing accounting, integer-only fee parity, and notice-gated config updates (standalone; not wired into ledger, consensus, or node; paid co-witnessing OFF by default)"
+license = "BUSL-1.1"
+publish = false
+rust-version = "1.87"
+
+[dependencies]
+sha2 = "0.10"
+
+[dev-dependencies]
+hex = "0.4"
+proptest = "1"

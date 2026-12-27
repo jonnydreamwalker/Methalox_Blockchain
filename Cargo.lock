@@ -4157,6 +4157,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "methalox-reserve"
+version = "13.5.1"
+dependencies = [
+ "hex",
+ "proptest",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "methalox-rpc"
 version = "13.5.1"
 dependencies = [
