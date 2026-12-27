@@ -4088,6 +4088,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "methalox-lamp-eth"
+version = "13.5.1"
+dependencies = [
+ "hex",
+ "proptest",
+ "sha3 0.10.9",
+]
+
+[[package]]
 name = "methalox-ledger"
 version = "13.5.1"
 dependencies = [
